@@ -19,7 +19,8 @@ final class ColorFXProcessor {
     private var echoTime: Smoother
     private var noise = NoiseSource()
     private var crushHoldL: Float = 0, crushHoldR: Float = 0, crushCounter: Float = 0
-    private var gateEnvelope: Float = 0, gatePeak: Float = 0, gateGain: Float = 1
+    private let pitch: PitchShifter
+    private var pitchRatio: Float = 1
     /// Which side the knob was last turned to; tails keep their colour at the centre.
     private var negative = false
 
@@ -33,6 +34,7 @@ final class ColorFXProcessor {
         parameter = Smoother(0.5, seconds: 0.05, sampleRate: sampleRate)
         echoTime = Smoother(Float(sampleRate * 0.375), seconds: 0.25, sampleRate: sampleRate)
         reverb = Reverb(sampleRate: sampleRate)
+        pitch = PitchShifter(sampleRate: sampleRate)
         echo = DelayLine(maxSeconds: 3, sampleRate: sampleRate)
         tailSamples = Int(sampleRate * 12)
     }
@@ -45,8 +47,7 @@ final class ColorFXProcessor {
             type = params.type
             amount.reset(0)
             filter.reset(); wetFilter.reset()
-            reverb.clear(); echo.clear()
-            gateGain = 1
+            reverb.clear(); echo.clear(); pitch.clear()
             idleSamples = Int.max / 2
         }
 
@@ -113,10 +114,10 @@ final class ColorFXProcessor {
             } else {
                 wetFilter.set(cutoff: 120 * powf(25, x), q: 0.9, sampleRate: sampleRate)       // → 3 kHz
             }
-        case .sweep:
-            if !neg {
-                filter.set(cutoff: 180 * powf(45, x), q: 1 + 5 * x + 2 * p, sampleRate: sampleRate)
-            }
+        case .pitch:
+            // Up to an octave each way; PARAM sets the grain window (30–90 ms).
+            pitchRatio = powf(2, (neg ? -x : x))
+            pitch.window = (0.03 + 0.06 * p) * sampleRate
         case .noise:
             if neg {
                 filter.set(cutoff: 18_000 * powf(0.03, x), q: 1.2, sampleRate: sampleRate)
@@ -161,23 +162,10 @@ final class ColorFXProcessor {
                       softClip(r * send + (cr * 0.8 + cl * 0.2) * feedback))
             return (l + cl, r + cr)
 
-        case .sweep:
-            if !neg {
-                let fl = filter.tick(l, left: true), fr = filter.tick(r, left: false)
-                let mix = min(1, x * 6)
-                let gain: Float = 1 + x   // make up for the band-pass level drop
-                return (l + (fl.bp * gain - l) * mix, r + (fr.bp * gain - r) * mix)
-            } else {
-                // Gate: follow the level, close quickly when it falls below a
-                // threshold that rises as the knob turns, so only the hits remain.
-                let level = max(abs(l), abs(r))
-                gateEnvelope = level > gateEnvelope ? level : gateEnvelope * 0.9985
-                gatePeak = level > gatePeak ? level : gatePeak * 0.99998
-                let open = gateEnvelope > gatePeak * (0.15 + 0.75 * x)
-                let targetGain: Float = open ? 1 : 1 - min(1, x * 1.4)
-                gateGain += (targetGain - gateGain) * (open ? 0.08 : 0.004)
-                return (l * gateGain, r * gateGain)
-            }
+        case .pitch:
+            let (pl, pr) = pitch.tick(l, r, ratio: pitchRatio)
+            let mix = min(1, x * 10)
+            return (l + (pl - l) * mix, r + (pr - r) * mix)
 
         case .noise:
             let n = noise.next() * x * 0.18

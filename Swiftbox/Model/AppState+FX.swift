@@ -21,8 +21,10 @@ extension AppState {
 
     // MARK: Beat FX
 
-    /// Tempo the Beat FX follows: the master deck, else any playing deck, else 120.
+    /// Tempo the Beat FX follows: TAP if set, else the master deck, else any
+    /// playing deck, else 120.
     var beatFXBPM: Double {
+        if let tapped = beatFXTapBPM { return tapped }
         if let bpm = masterDeck?.currentBPM, bpm > 0 { return bpm }
         if let bpm = decks.first(where: { $0.isPlaying && $0.currentBPM > 0 })?.currentBPM { return bpm }
         return 120
@@ -57,6 +59,27 @@ extension AppState {
     func setBeatFXLevel(_ value: Double) {
         beatFXLevel = max(0, min(1, value))
         pushBeatFX(resync: false)
+    }
+
+    /// TAP: set the Beat FX tempo from the last few taps (like SHIFT + BEAT ▶).
+    func tapBeatFX() {
+        let now = Date()
+        if let last = beatFXTapTimes.last, now.timeIntervalSince(last) > 2 { beatFXTapTimes.removeAll() }
+        beatFXTapTimes.append(now)
+        if beatFXTapTimes.count > 5 { beatFXTapTimes.removeFirst(beatFXTapTimes.count - 5) }
+        guard beatFXTapTimes.count >= 2,
+              let first = beatFXTapTimes.first, let last = beatFXTapTimes.last else { return }
+        let interval = last.timeIntervalSince(first) / Double(beatFXTapTimes.count - 1)
+        guard interval > 0 else { return }
+        beatFXTapBPM = min(220, max(60, 60 / interval))
+        pushBeatFX(resync: true)
+    }
+
+    /// AUTO: follow the master deck's tempo again (like SHIFT + BEAT ◀).
+    func beatFXAuto() {
+        beatFXTapBPM = nil
+        beatFXTapTimes.removeAll()
+        pushBeatFX(resync: true)
     }
 
     func setBeatFXTarget(_ target: BeatFXTarget) {

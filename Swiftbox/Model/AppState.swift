@@ -40,6 +40,9 @@ final class AppState {
     var beatFXOn = false
     var beatFXBeats: Double = 0.75
     var beatFXLevel: Double = 0.5
+    /// Tempo set with TAP; nil = AUTO (follow the master deck).
+    var beatFXTapBPM: Double?
+    @ObservationIgnored var beatFXTapTimes: [Date] = []
     @ObservationIgnored var beatFXPhaseGeneration = 0
 
     // Controller
@@ -453,6 +456,17 @@ final class AppState {
         case .colorFXParameter: settings.colorFXParameter = value
         case .beatFXOn: if pressed { toggleBeatFX() }
         case .beatFXSelect: if pressed { stepBeatFXType(1) }
+        case .beatFXType:
+            if pressed, let type = BeatFXType(rawValue: binding.index) { selectBeatFX(type) }
+        case .beatFXSelectKnob:
+            // A selector knob sending one CC: values 0…13 are positions; anything
+            // larger is treated as a 0…127 sweep across the 14 effects.
+            let raw = Int(message.data2)
+            let count = BeatFXType.allCases.count
+            let index = raw < count ? raw : min(count - 1, raw * count / 128)
+            if let type = BeatFXType(rawValue: index) { selectBeatFX(type) }
+        case .beatFXTap: if pressed { tapBeatFX() }
+        case .beatFXAuto: if pressed { beatFXAuto() }
         case .beatFXBeatDown: if pressed { stepBeatFXBeats(-1) }
         case .beatFXBeatUp: if pressed { stepBeatFXBeats(1) }
         case .beatFXLevel: setBeatFXLevel(value)

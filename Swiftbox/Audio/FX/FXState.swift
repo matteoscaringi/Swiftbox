@@ -1,80 +1,124 @@
 import Foundation
 
-/// rekordbox's six Color FX. The deck's CFX knob drives the chosen one:
-/// centre = off, turning left and right give the two variations.
+/// The DDJ-FLX10's six Sound Color FX, in the order of its buttons.
+/// The deck's COLOR knob drives the chosen one: centre = off, LOW / HI give
+/// the two variations.
 enum ColorFXType: Int, CaseIterable, Codable, Identifiable, Sendable {
-    case space, dubEcho, sweep, noise, crush, filter
+    case space, dubEcho, crush, pitch, noise, filter
 
     var id: Int { rawValue }
 
     var title: String {
         switch self {
         case .space: return "SPACE"
-        case .dubEcho: return "DUB ECHO"
-        case .sweep: return "SWEEP"
-        case .noise: return "NOISE"
+        case .dubEcho: return "D.ECHO"
         case .crush: return "CRUSH"
+        case .pitch: return "PITCH"
+        case .noise: return "NOISE"
         case .filter: return "FILTER"
         }
     }
 
     var help: String {
         switch self {
-        case .space: return "Reverb. Left: darker (low-pass) tail. Right: brighter (high-pass) tail."
-        case .dubEcho: return "Tape-style echo, ¾ beat. Left: darker repeats. Right: thinner repeats. Further = more feedback."
-        case .sweep: return "Left: gate that tightens the sound. Right: band-pass sweep."
-        case .noise: return "Filtered white noise. Left: low-pass. Right: high-pass."
-        case .crush: return "Bit and sample-rate reduction. Left: with low-pass. Right: with high-pass."
-        case .filter: return "Left: low-pass. Right: high-pass. PARAM sets the resonance."
+        case .space: return "Reverb. LOW: darker (low-pass) tail. HI: brighter (high-pass) tail."
+        case .dubEcho: return "Dub echo, ¾ beat. LOW: darker repeats. HI: thinner repeats. Further = more feedback."
+        case .crush: return "Bit and sample-rate reduction. LOW: with low-pass. HI: with high-pass."
+        case .pitch: return "Pitch shift. LOW: down to −1 octave. HI: up to +1 octave. PARAM sets the grain size."
+        case .noise: return "Filtered white noise. LOW: low-pass. HI: high-pass."
+        case .filter: return "LOW: low-pass. HI: high-pass. PARAM sets the resonance."
         }
     }
 }
 
-/// Beat-synced effects of the Beat FX unit.
+/// The DDJ-FLX10's 14 Beat FX, in the order of its FX select knob.
 enum BeatFXType: Int, CaseIterable, Codable, Identifiable, Sendable {
-    case delay, echo, pingPong, spiral, reverb, flanger, phaser, filter, trans, roll
+    case lowCutEcho, echo, mtDelay, spiral, reverb, trans, enigmaJet,
+         flanger, phaser, stretch, slipRoll, roll, mobiusSaw, mobiusTriangle
 
     var id: Int { rawValue }
 
     var title: String {
         switch self {
-        case .delay: return "DELAY"
+        case .lowCutEcho: return "LOW CUT ECHO"
         case .echo: return "ECHO"
-        case .pingPong: return "PING PONG"
+        case .mtDelay: return "MT DELAY"
         case .spiral: return "SPIRAL"
         case .reverb: return "REVERB"
+        case .trans: return "TRANS"
+        case .enigmaJet: return "ENIGMA JET"
         case .flanger: return "FLANGER"
         case .phaser: return "PHASER"
-        case .filter: return "FILTER"
-        case .trans: return "TRANS"
+        case .stretch: return "STRETCH"
+        case .slipRoll: return "SLIP ROLL"
         case .roll: return "ROLL"
+        case .mobiusSaw: return "MOBIUS ⩘"
+        case .mobiusTriangle: return "MOBIUS ⋀"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .lowCutEcho: return "Echo with the low end cut from the repeats, so the bass stays clean."
+        case .echo: return "Repeats that fade out, synced to the beat."
+        case .mtDelay: return "Multi-tap delay: four repeats inside the beat length, alternating left and right."
+        case .spiral: return "High-feedback echo; changing the beat bends the pitch of the repeats."
+        case .reverb: return "Reverb. The beat setting is the size (%)."
+        case .trans: return "Cuts the sound in and out on the beat."
+        case .enigmaJet: return "Flanger and phaser combined for a jet-engine sweep."
+        case .flanger: return "Flanger swept over the beat length."
+        case .phaser: return "Phaser swept over the beat length."
+        case .stretch: return "Time-stretch: slows the sound down without changing its pitch, with a grainy 90s timestretch sound. DEPTH sets how much."
+        case .slipRoll: return "Loops the beat length from the moment it's switched on. Changing the beat re-captures the loop."
+        case .roll: return "Loops the beat length from the moment it's switched on. Changing the beat shortens the loop."
+        case .mobiusSaw: return "Endlessly rising pitch (Shepard tone) over the beat length."
+        case .mobiusTriangle: return "Pitch rises and falls over the beat length."
         }
     }
 
     /// Effects whose tail keeps ringing after FX is switched off.
-    var hasTail: Bool { [.delay, .echo, .pingPong, .spiral, .reverb].contains(self) }
+    var hasTail: Bool { [.lowCutEcho, .echo, .mtDelay, .spiral, .reverb].contains(self) }
 
-    /// The beat lengths the ◀ ▶ buttons step through.
+    /// The values the BEAT ◀ ▶ buttons step through.
     var beatChoices: [Double] {
         switch self {
-        case .reverb: return [0.25, 0.5, 0.75, 1, 2, 4]           // room size, not time
-        case .flanger, .phaser, .filter: return [0.5, 1, 2, 4, 8, 16, 32]
-        case .trans, .roll: return [1.0 / 16, 1.0 / 8, 0.25, 0.5, 1, 2]
+        case .reverb: return [0.2, 0.4, 0.6, 0.8, 1.0]                     // size, shown as %
+        case .enigmaJet, .flanger, .phaser: return [0.5, 1, 2, 4, 8, 16, 32, 64]
+        case .mobiusSaw, .mobiusTriangle: return [1, 2, 4, 8, 16, 32]
+        case .trans: return [1.0 / 16, 1.0 / 8, 0.25, 0.5, 0.75, 1, 2, 4, 8, 16]
+        case .stretch: return [1.0 / 16, 1.0 / 8, 0.25, 0.5, 1]           // grain length
+        case .slipRoll, .roll: return [1.0 / 16, 1.0 / 8, 0.25, 0.5, 1, 2, 4]
         default: return [1.0 / 16, 1.0 / 8, 0.25, 0.5, 0.75, 1, 2, 4, 8, 16]
         }
     }
 
     var defaultBeats: Double {
         switch self {
-        case .reverb: return 1
-        case .flanger, .phaser, .filter: return 16
+        case .reverb: return 0.6
+        case .enigmaJet, .flanger, .phaser: return 16
+        case .mobiusSaw, .mobiusTriangle: return 8
         case .trans: return 0.25
-        case .roll: return 0.5
+        case .stretch: return 1.0 / 8
+        case .slipRoll, .roll: return 0.5
+        case .mtDelay: return 1
         default: return 0.75
         }
     }
 
     var levelTitle: String { hasTail ? "LEVEL" : "DEPTH" }
+
+    /// How the beat value is shown.
+    func valueText(_ beats: Double) -> String {
+        if self == .reverb { return "\(Int((beats * 100).rounded()))%" }
+        switch beats {
+        case 1.0 / 16: return "1/16"
+        case 1.0 / 8: return "1/8"
+        case 0.25: return "1/4"
+        case 0.5: return "1/2"
+        case 0.75: return "3/4"
+        default: return beats == beats.rounded() ? String(Int(beats)) : String(format: "%.2f", beats)
+        }
+    }
 }
 
 enum BeatFXTarget: Int, CaseIterable, Codable, Identifiable, Sendable {

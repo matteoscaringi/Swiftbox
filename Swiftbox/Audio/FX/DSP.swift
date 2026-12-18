@@ -242,3 +242,35 @@ struct NoiseSource {
     if x < -1.5 { return -1 }
     return x - x * x * x * (4.0 / 27.0)
 }
+
+/// Delay-line pitch shifter: two read taps sweep through a short window at the
+/// rate that gives the wanted pitch, crossfaded with sine windows (constant
+/// power). Cheap and click-free; the classic "DJ mixer" pitch sound.
+final class PitchShifter {
+    private let line: DelayLine
+    private var phase: Float = 0
+    var window: Float
+
+    init(sampleRate: Double, windowSeconds: Double = 0.06) {
+        line = DelayLine(maxSeconds: 0.25, sampleRate: sampleRate)
+        window = Float(windowSeconds * sampleRate)
+    }
+
+    func clear() {
+        line.clear()
+        phase = 0
+    }
+
+    /// `ratio` = 2^(semitones/12). Returns the shifted (wet) signal.
+    @inline(__always) func tick(_ l: Float, _ r: Float, ratio: Float) -> (Float, Float) {
+        phase += (1 - ratio) / window
+        phase -= floorf(phase)
+        var other = phase + 0.5
+        if other >= 1 { other -= 1 }
+        let (al, ar) = line.read(2 + phase * window)
+        let (bl, br) = line.read(2 + other * window)
+        let ga = sinf(.pi * phase), gb = sinf(.pi * other)
+        line.push(l, r)
+        return (al * ga + bl * gb, ar * ga + br * gb)
+    }
+}

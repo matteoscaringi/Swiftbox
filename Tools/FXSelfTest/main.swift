@@ -71,6 +71,20 @@ do {
     check(window > 0.05 && before < 0.01, "DUB ECHO repeat at ¾ beat (peak \(String(format: "%.3f", window)), silence before \(String(format: "%.4f", before)))")
 }
 
+func frequency(_ x: ArraySlice<Float>) -> Double {
+    var crossings = 0
+    var previous = x.first!
+    for v in x.dropFirst() { if previous <= 0 && v > 0 { crossings += 1 }; previous = v }
+    return Double(crossings) / (Double(x.count) / fs)
+}
+for (amount, expected) in [(1.0, 880.0), (-1.0, 220.0), (0.5, 622.3)] as [(Float, Double)] {
+    let p = ColorFXProcessor(sampleRate: fs)
+    var l = sine(440, 48_000), r = l
+    run(&l, &r) { lp, rp, n, _ in p.process(left: lp, right: rp, frames: n, params: ColorFXParams(type: .pitch, amount: amount, parameter: 0.5, bpm: 128)) }
+    let f = frequency(l[24_000..<48_000])
+    check(abs(f - expected) / expected < 0.03, "PITCH \(amount): 440 Hz → \(Int(f)) Hz (expected \(Int(expected)))")
+}
+
 // MARK: Beat FX
 print("Beat FX")
 do {
@@ -85,15 +99,30 @@ do {
     check(first > 0.3 && second > 0.1 && second < first, "ECHO repeats at 1 beat (\(String(format: "%.2f", first))) and 2 beats (\(String(format: "%.2f", second)))")
 }
 do {
+    // MT DELAY: taps at ¼, ½ (right), ¾ and 1 of the beat length.
     let p = BeatFXProcessor(sampleRate: fs)
     var l = [Float](repeating: 0, count: 96_000); l[1_000] = 1
     var r = l
-    var params = BeatFXParams(); params.type = .pingPong; params.beats = 0.5; params.bpm = 120; params.level = 1
+    var params = BeatFXParams(); params.type = .mtDelay; params.beats = 1; params.bpm = 120; params.level = 1
     run(&l, &r) { lp, rp, n, _ in p.process(left: lp, right: rp, frames: n, params: params, on: true) }
-    let d = Int(0.25 * fs)
-    let l1 = l[(1_000 + d - 50)..<(1_000 + d + 300)].map(abs).max()!, r1 = r[(1_000 + d - 50)..<(1_000 + d + 300)].map(abs).max()!
-    let l2 = l[(1_000 + 2 * d - 50)..<(1_000 + 2 * d + 300)].map(abs).max()!, r2 = r[(1_000 + 2 * d - 50)..<(1_000 + 2 * d + 300)].map(abs).max()!
-    check(l1 > 0.2 && r1 < 0.02 && r2 > 0.1 && l2 < 0.02, "PING PONG: L first (\(String(format: "%.2f/%.2f", l1, r1))), then R (\(String(format: "%.2f/%.2f", l2, r2)))")
+    let span = Int(0.5 * fs)
+    func peakAt(_ x: [Float], _ fraction: Double) -> Float { let c = 1_000 + Int(Double(span) * fraction); return x[(c - 60)..<(c + 400)].map(abs).max()! }
+    let tapsL = [0.25, 0.75, 1.0].map { peakAt(l, $0) }, tapsR = [0.5, 1.0].map { peakAt(r, $0) }
+    check(tapsL.allSatisfy { $0 > 0.2 } && tapsR.allSatisfy { $0 > 0.2 } && peakAt(r, 0.25) < 0.05,
+          "MT DELAY taps L \(tapsL.map { String(format: "%.2f", $0) }) R \(tapsR.map { String(format: "%.2f", $0) })")
+}
+do {
+    // LOW CUT ECHO keeps the bass out of the repeats; ECHO doesn't.
+    func echoOf(_ type: BeatFXType) -> Float {
+        let p = BeatFXProcessor(sampleRate: fs)
+        var l = sine(60, 96_000).enumerated().map { $0.offset < 4_800 ? $0.element : 0 }
+        var r = l
+        var params = BeatFXParams(); params.type = type; params.beats = 1; params.bpm = 120; params.level = 1
+        run(&l, &r) { lp, rp, n, _ in p.process(left: lp, right: rp, frames: n, params: params, on: true) }
+        return rms(Array(l[24_000..<28_800]))
+    }
+    let echo = echoOf(.echo), lowCut = echoOf(.lowCutEcho)
+    check(lowCut < echo * 0.1, "LOW CUT ECHO 60 Hz repeat \(String(format: "%.1f", db(lowCut / echo))) dB vs ECHO")
 }
 do {
     let p = BeatFXProcessor(sampleRate: fs)
@@ -113,6 +142,40 @@ do {
     // After recording 6000 samples it repeats them: sample at 6000+k ≈ sample at k (away from seams).
     let a = l[6_000 + 3_000], b = input[3_000 + 100 - 100]
     check(abs(a - b) < 0.02 && abs(l[12_000 + 3_000] - input[3_000]) < 0.02, "ROLL repeats the captured ¼-beat slice")
+}
+do {
+    // SLIP ROLL re-captures when the beat changes; ROLL keeps the old slice.
+    func afterChange(_ type: BeatFXType) -> Float {
+        let p = BeatFXProcessor(sampleRate: fs)
+        let input = (0..<96_000).map { Float($0 % 7_000) / 7_000 - 0.5 }
+        var l = input, r = input
+        var params = BeatFXParams(); params.type = type; params.beats = 0.5; params.bpm = 120; params.level = 1
+        run(&l, &r) { lp, rp, n, start in
+            params.beats = start < 30_000 ? 0.5 : 0.25
+            p.process(left: lp, right: rp, frames: n, params: params, on: true)
+        }
+        // Just after the change (at ~30 208): re-capturing passes the input through.
+        return (30_400..<31_400).map { abs(l[$0] - input[$0]) }.max()!
+    }
+    check(afterChange(.slipRoll) < 0.001 && afterChange(.roll) > 0.05, "SLIP ROLL re-captures on beat change, ROLL keeps looping")
+}
+do {
+    // STRETCH: at full depth the output lags further and further behind the input.
+    let p = BeatFXProcessor(sampleRate: fs)
+    let input = (0..<96_000).map { Float(sin(Double($0) * 0.002)) * 0.5 }   // slow sine as a "position"
+    var l = input, r = input
+    var params = BeatFXParams(); params.type = .stretch; params.beats = 0.125; params.bpm = 120; params.level = 1
+    run(&l, &r) { lp, rp, n, _ in p.process(left: lp, right: rp, frames: n, params: params, on: true) }
+    let differs = rms(zip(l[60_000..<70_000], input[60_000..<70_000]).map { $0 - $1 })
+    check(finite(l) && differs > 0.05 && rms(Array(l[60_000..<70_000])) > 0.1, "STRETCH plays slowed audio (difference \(String(format: "%.2f", differs)))")
+}
+for type in [BeatFXType.mobiusSaw, .mobiusTriangle] {
+    let p = BeatFXProcessor(sampleRate: fs)
+    var l = sine(440, 96_000), r = l
+    var params = BeatFXParams(); params.type = type; params.beats = 4; params.bpm = 120; params.level = 1
+    run(&l, &r) { lp, rp, n, _ in p.process(left: lp, right: rp, frames: n, params: params, on: true) }
+    let f1 = frequency(l[30_000..<36_000]), f2 = frequency(l[60_000..<66_000])
+    check(finite(l) && (f1 != 440 || f2 != 440) && f1 >= 400 && f2 <= 950, "\(type.title): pitch moves (\(Int(f1)) Hz, \(Int(f2)) Hz)")
 }
 for type in BeatFXType.allCases {
     let p = BeatFXProcessor(sampleRate: fs)

@@ -34,7 +34,11 @@ private struct BeatFXPanel: View {
             // Effect
             Menu {
                 ForEach(BeatFXType.allCases) { fx in
-                    Button(fx.title) { app.selectBeatFX(fx) }
+                    Button {
+                        app.selectBeatFX(fx)
+                    } label: {
+                        if fx == type { Label(fx.title, systemImage: "checkmark") } else { Text(fx.title) }
+                    }
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -47,7 +51,7 @@ private struct BeatFXPanel: View {
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 10)
-                .frame(width: 118, height: 30)
+                .frame(width: 132, height: 30)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.08)))
                 .contentShape(Rectangle())
@@ -56,14 +60,14 @@ private struct BeatFXPanel: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("Beat FX type")
+            .help(type.help)
 
             // Beat length
             HStack(spacing: 2) {
                 StepButton(systemImage: "chevron.left") { app.stepBeatFXBeats(-1) }
                     .help("Shorter")
                 VStack(spacing: 0) {
-                    Text(Self.beatText(app.beatFXBeats))
+                    Text(type.valueText(app.beatFXBeats))
                         .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
                     Text(type == .reverb ? "SIZE" : "BEAT")
                         .font(.system(size: 7.5, weight: .bold))
@@ -76,6 +80,9 @@ private struct BeatFXPanel: View {
             .frame(height: 30)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.08)))
+
+            // Tempo: AUTO follows the master deck, TAP sets it by hand.
+            TempoBox()
 
             // Channel
             HStack(spacing: 2) {
@@ -125,17 +132,6 @@ private struct BeatFXPanel: View {
 
     private var targets: [BeatFXTarget] {
         Array(BeatFXTarget.allCases.prefix(app.settings.deckCount)) + [.master]
-    }
-
-    static func beatText(_ beats: Double) -> String {
-        switch beats {
-        case 1.0 / 16: return "1/16"
-        case 1.0 / 8: return "1/8"
-        case 0.25: return "1/4"
-        case 0.5: return "1/2"
-        case 0.75: return "3/4"
-        default: return beats == beats.rounded() ? String(Int(beats)) : String(format: "%.2f", beats)
-        }
     }
 }
 
@@ -201,11 +197,54 @@ extension ColorFXType {
         switch self {
         case .space: return Color(red: 0.45, green: 0.62, blue: 1.0)
         case .dubEcho: return Color(red: 0.62, green: 0.48, blue: 1.0)
-        case .sweep: return Color(red: 0.3, green: 0.85, blue: 0.85)
+        case .pitch: return Color(red: 0.3, green: 0.85, blue: 0.85)
         case .noise: return Color(red: 0.95, green: 0.85, blue: 0.4)
         case .crush: return Color(red: 1.0, green: 0.5, blue: 0.35)
         case .filter: return Color(red: 0.4, green: 0.9, blue: 0.5)
         }
+    }
+}
+
+/// BPM the Beat FX runs at. Click TAP in time to set it; AUTO returns to the master deck.
+private struct TempoBox: View {
+    @Environment(AppState.self) private var app
+
+    var body: some View {
+        let tapped = app.beatFXTapBPM != nil
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                Text(String(format: "%.1f", app.beatFXBPM))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(tapped ? Color.orange : Color.primary)
+                Text("BPM")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: 44)
+            VStack(spacing: 2) {
+                small("AUTO", on: !tapped) { app.beatFXAuto() }
+                    .help("Follow the master deck's tempo")
+                small("TAP", on: tapped) { app.tapBeatFX() }
+                    .help("Tap in time to set the Beat FX tempo")
+            }
+            .padding(.trailing, 3)
+        }
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.black.opacity(0.35)))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.white.opacity(0.08)))
+    }
+
+    private func small(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 7.5, weight: .heavy))
+                .foregroundStyle(on ? Color.white : Color.secondary)
+                .frame(width: 30, height: 12)
+                .background(RoundedRectangle(cornerRadius: 3)
+                    .fill(on ? AnyShapeStyle(Color.accentColor.opacity(0.8)) : AnyShapeStyle(Color.white.opacity(0.06))))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

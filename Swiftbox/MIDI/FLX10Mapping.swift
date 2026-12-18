@@ -12,11 +12,13 @@ enum ControlAction: String, Codable, CaseIterable, Sendable {
     case stemToggle
     case colorFXSelect, colorFXParameter
     case beatFXOn, beatFXSelect, beatFXBeatDown, beatFXBeatUp, beatFXLevel, beatFXTarget
+    case beatFXType, beatFXSelectKnob, beatFXTap, beatFXAuto
 
     var isGlobal: Bool {
         [.crossfader, .browse, .browsePress, .browsePlaylists,
          .colorFXSelect, .colorFXParameter,
-         .beatFXOn, .beatFXSelect, .beatFXBeatDown, .beatFXBeatUp, .beatFXLevel, .beatFXTarget].contains(self)
+         .beatFXOn, .beatFXSelect, .beatFXBeatDown, .beatFXBeatUp, .beatFXLevel, .beatFXTarget,
+         .beatFXType, .beatFXSelectKnob, .beatFXTap, .beatFXAuto].contains(self)
     }
 
     /// Absolute knobs and faders that Pioneer sends as 14-bit MSB + LSB (LSB = CC + 0x20).
@@ -69,6 +71,10 @@ enum ControlAction: String, Codable, CaseIterable, Sendable {
         case .beatFXBeatUp: return "Beat FX Beat ▶"
         case .beatFXLevel: return "Beat FX Level / Depth"
         case .beatFXTarget: return "Beat FX Channel"
+        case .beatFXType: return "Beat FX Select"
+        case .beatFXSelectKnob: return "Beat FX Select Knob (one CC)"
+        case .beatFXTap: return "Beat FX TAP (Shift + Beat ▶)"
+        case .beatFXAuto: return "Beat FX AUTO (Shift + Beat ◀)"
         }
     }
 }
@@ -85,6 +91,7 @@ struct ControlBinding: Hashable, Codable, Identifiable, Sendable {
         if [.hotCue, .hotCueDelete].contains(action) { text += " \(["A", "B", "C", "D", "E", "F", "G", "H"][index % 8])" }
         if action == .stemToggle { text += " \(StemKind(rawValue: index)?.title ?? "")" }
         if action == .colorFXSelect { text += " \(ColorFXType(rawValue: index)?.title ?? "")" }
+        if action == .beatFXType { text += " \(BeatFXType(rawValue: index)?.title ?? "")" }
         if action == .beatFXTarget { text += " \(BeatFXTarget(rawValue: index).map { $0 == .master ? "MASTER" : $0.title } ?? "")" }
         if action == .beatLoop { text += " \(FLX10Mapping.beatLoopSizes[index % 8].beatText)" }
         if action == .beatJump { text += " \(FLX10Mapping.beatJumps[index % 8] > 0 ? "+" : "")\(FLX10Mapping.beatJumps[index % 8].beatText)" }
@@ -201,6 +208,14 @@ enum FLX10Mapping {
             map[ControlBinding(action: .beatFXTarget, deck: 0, index: target.rawValue)] = MIDIAddress.unassigned(22 + target.rawValue)
         }
         map[ControlBinding(action: .colorFXParameter, deck: 0, index: 0)] = MIDIAddress.unassigned(27)
+        // The FLX10's FX select is a 14-position knob: learn either each position
+        // (Beat FX Select …) or the knob's single CC (Beat FX Select Knob).
+        for type in BeatFXType.allCases {
+            map[ControlBinding(action: .beatFXType, deck: 0, index: type.rawValue)] = MIDIAddress.unassigned(28 + type.rawValue)
+        }
+        map[ControlBinding(action: .beatFXSelectKnob, deck: 0, index: 0)] = MIDIAddress.unassigned(42)
+        map[ControlBinding(action: .beatFXTap, deck: 0, index: 0)] = MIDIAddress.unassigned(43)
+        map[ControlBinding(action: .beatFXAuto, deck: 0, index: 0)] = MIDIAddress.unassigned(44)
         return map
     }
 }
