@@ -26,7 +26,7 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
     - the jog display
     - SYNC and MASTER, the tempo range, then Q (quantize) and MT (master tempo)
   - There's no on-screen tempo fader. Tempo comes from the FLX10's fader.
-  - Each stacked waveform shows the BPM and a countdown in bars to the next memory cue. The countdown turns orange in the last 4 bars and red in the last one.
+  - Each stacked waveform shows the BPM and a live countdown to the next memory cue, rekordbox-style: -15.4, -15.3, -15.2, -15.1, -14.4 …, where the number after the dot is the beats left in the current bar. It turns orange in the last 4 bars and red in the last one.
   - The software mixer is optional (toolbar › Mixer). With the FLX10, the hardware mixer handles mixing.
 - Streaming-only tracks (Spotify etc.) are hidden.
 - **Decks.** CDJ-style CUE, play, 8 hot cues, key lock, tempo ranges (±6/10/16 %, WIDE), BPM sync with phase alignment, master deck, auto loops, loop in/out, loop halve/double, beat jump and quantize.

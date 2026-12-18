@@ -400,14 +400,15 @@ final class Deck: Identifiable {
         return Double(index) + (time - analysis.beats[index].time) / beatLength(at: time)
     }
 
-    /// Next memory cue ahead of the playhead and how far away it is, in bars
-    /// (beat grid) or seconds (no grid).
-    func nextMemoryCueCountdown() -> (bars: Double?, seconds: Double)? {
-        let now = currentTime
+    /// Next memory cue ahead of the playhead: whole beats left on the beat grid
+    /// (counting the beat you're in, like a CDJ), or seconds without a grid.
+    func nextMemoryCueCountdown(at now: Double) -> (beats: Int?, seconds: Double)? {
         guard let cue = memoryCues.first(where: { $0 > now + 0.02 }) else { return nil }
-        var bars: Double?
-        if let a = beatPosition(at: now), let b = beatPosition(at: cue) { bars = max(0, b - a) / 4 }
-        return (bars, cue - now)
+        var beats: Int?
+        if let a = beatPosition(at: now), let b = beatPosition(at: cue) {
+            beats = max(0, Int((b - a - 0.001).rounded(.up)))
+        }
+        return (beats, cue - now)
     }
 
     func beatPhase(at time: Double) -> Double {

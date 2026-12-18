@@ -148,6 +148,15 @@ final class AppState {
         if let ids = ProcessInfo.processInfo.environment["SWIFTBOX_DEBUG_LOAD"] {
             for (index, id) in ids.split(separator: ",").enumerated() { load(trackID: String(id), into: index) }
         }
+        if let beats = ProcessInfo.processInfo.environment["SWIFTBOX_DEBUG_SEEK_BEATS"].flatMap(Double.init) {
+            // Move deck 1 this many beats past its first beat once it has loaded.
+            let deck = decks[0]
+            Task { @MainActor in
+                while !deck.isLoaded || deck.isLoading { try? await Task.sleep(for: .milliseconds(100)) }
+                try? await Task.sleep(for: .milliseconds(300))
+                deck.seek(to: deck.cuePoint + beats * deck.beatLength(at: deck.cuePoint))
+            }
+        }
         #endif
     }
 

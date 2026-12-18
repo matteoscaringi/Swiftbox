@@ -143,7 +143,7 @@ private struct LaneLabel: View {
     let deck: Deck
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
             HStack(spacing: 6) {
                 Text("\(deck.number)")
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
@@ -157,7 +157,8 @@ private struct LaneLabel: View {
                     if deck.isMaster {
                         Text("MASTER").font(.system(size: 8, weight: .bold)).foregroundStyle(.orange)
                     }
-                    MemoryCueCountdown(deck: deck)
+                    // Pass the time as a value so the countdown re-renders every frame.
+                    MemoryCueCountdown(deck: deck, now: deck.currentTime)
                 }
             }
             .padding(.horizontal, 5)
@@ -170,25 +171,32 @@ private struct LaneLabel: View {
     }
 }
 
-/// Countdown to the next memory cue, like rekordbox: "▼ 16.0 Bars".
-/// Turns orange in the last 4 bars and red in the last bar.
+/// Live countdown to the next memory cue, rekordbox style: -15.4, -15.3,
+/// -15.2, -15.1, -14.4 … one step per beat, where the number after the dot is
+/// the beats left in the current bar (4…1). Orange in the last 4 bars, red in
+/// the last bar. Without a beat grid it counts seconds.
 private struct MemoryCueCountdown: View {
     let deck: Deck
+    let now: Double
 
     var body: some View {
-        if let countdown = deck.nextMemoryCueCountdown() {
-            let bars = countdown.bars
-            let urgency = bars ?? countdown.seconds / 8
-            HStack(spacing: 3) {
+        if let countdown = deck.nextMemoryCueCountdown(at: now) {
+            HStack(spacing: 4) {
                 Image(systemName: "arrowtriangle.down.fill")
                     .font(.system(size: 7))
                     .foregroundStyle(.red)
-                Text(bars.map { String(format: "%.1f Bars", $0) } ?? String(format: "%.1f s", countdown.seconds))
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(urgency < 1 ? Color.red : urgency < 4 ? Color.orange : Color.primary.opacity(0.85))
+                if let beats = countdown.beats, beats > 0 {
+                    Text("-\((beats - 1) / 4).\((beats - 1) % 4 + 1)")
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(beats <= 4 ? Color.red : beats <= 16 ? Color.orange : Color.primary)
+                } else {
+                    Text(String(format: "-%.1f s", countdown.seconds))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundStyle(countdown.seconds < 8 ? Color.red : Color.primary)
+                }
             }
             .padding(.leading, 4)
-            .help("Next memory cue")
+            .help("Bars and beats to the next memory cue")
         }
     }
 }
