@@ -85,6 +85,27 @@ for (amount, expected) in [(1.0, 880.0), (-1.0, 220.0), (0.5, 622.3)] as [(Float
     check(abs(f - expected) / expected < 0.03, "PITCH \(amount): 440 Hz → \(Int(f)) Hz (expected \(Int(expected)))")
 }
 
+do {
+    // NOISE sweeps: on silence, the noise's brightness (zero-crossing rate)
+    // rises as the knob goes towards HI and falls towards LOW.
+    func brightness(_ amount: Float) -> Double {
+        let p = ColorFXProcessor(sampleRate: fs)
+        var l = [Float](repeating: 0, count: 48_000), r = l
+        run(&l, &r) { lp, rp, n, _ in p.process(left: lp, right: rp, frames: n, params: ColorFXParams(type: .noise, amount: amount, parameter: 0.5, bpm: 128)) }
+        let tail = l[24_000...]
+        var crossings = 0
+        var previous = tail.first!
+        for v in tail.dropFirst() { if (previous <= 0) != (v <= 0) { crossings += 1 }; previous = v }
+        return Double(crossings) / (Double(tail.count) / fs) / 2
+    }
+    let hi = [0.2, 0.5, 0.8, 1.0].map { brightness($0) }
+    let lo = [-0.2, -0.5, -0.8, -1.0].map { brightness($0) }
+    let rising = zip(hi, hi.dropFirst()).allSatisfy { $0 < $1 }
+    let falling = zip(lo, lo.dropFirst()).allSatisfy { $0 > $1 }
+    check(rising && falling && hi.last! > hi.first! * 4 && lo.first! > lo.last! * 4,
+          "NOISE sweeps: HI \(hi.map { Int($0) }) Hz, LOW \(lo.map { Int($0) }) Hz")
+}
+
 // MARK: Beat FX
 print("Beat FX")
 do {

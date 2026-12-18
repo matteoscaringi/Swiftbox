@@ -66,8 +66,6 @@ struct MainToolbar: ToolbarContent {
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
-            Toggle(isOn: quantize) { Text("Q").font(.system(size: 12, weight: .bold)) }
-                .help("Quantize cues and loops to the beat grid")
             Toggle(isOn: showFX) { Label("FX", systemImage: "sparkles") }
                 .help("Show the Beat FX and Color FX strip")
             Toggle(isOn: showMixer) { Label("Mixer", systemImage: "slider.vertical.3") }
@@ -113,9 +111,6 @@ struct MainToolbar: ToolbarContent {
 
     private var showMixer: Binding<Bool> {
         Binding(get: { app.settings.showMixer }, set: { app.settings.showMixer = $0 })
-    }
-    private var quantize: Binding<Bool> {
-        Binding(get: { app.settings.quantize }, set: { app.settings.quantize = $0 })
     }
 }
 

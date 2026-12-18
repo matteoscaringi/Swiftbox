@@ -69,7 +69,7 @@ private struct GeneralSettings: View {
                 }
                 .pickerStyle(.segmented)
                 Toggle("Show software mixer", isOn: $app.settings.showMixer)
-                Toggle("Quantize cues and loops", isOn: $app.settings.quantize)
+                Toggle("Quantize cues and loops (all decks)", isOn: $app.settings.quantize)
                 Toggle("Key lock on by default", isOn: $app.settings.keyLockDefault)
                 Picker("Default tempo range", selection: $app.settings.defaultTempoRange) {
                     Text("±6%").tag(6.0)

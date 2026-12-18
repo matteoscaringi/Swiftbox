@@ -583,8 +583,8 @@ private struct DeckButtons: View {
             Spacer(minLength: 0)
             TempoRangeMenu(deck: deck, metrics: metrics)
             Spacer(minLength: 0)
-            button("Q", on: app.settings.quantize, tint: .accentColor) { app.settings.quantize.toggle() }
-                .help("Quantize (all decks)")
+            button("Q", on: deck.quantize, tint: .accentColor) { deck.quantize.toggle() }
+                .help("Quantize cues and loops on this deck to the beat grid")
             button("MT", on: deck.keyLock, tint: .accentColor) { deck.keyLock.toggle() }
                 .help("Master tempo (key lock)")
         }
@@ -654,7 +654,7 @@ private struct DeckHeader: View {
             if let key = deck.track?.key, !key.isEmpty {
                 Text(key)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(CamelotKey.color(key))
             }
 
             TimelineView(.periodic(from: .now, by: 0.05)) { _ in

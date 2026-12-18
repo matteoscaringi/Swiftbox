@@ -36,7 +36,8 @@ final class Deck: Identifiable {
     let id: Int
     @ObservationIgnored let voice = DeckVoice()
     @ObservationIgnored weak var chain: DeckChain? { didSet { applyTempo(); applyMixer() } }
-    @ObservationIgnored var quantize = true
+    /// Per-deck quantize (the deck's Q button). Starts from Settings.
+    var quantize = true
     @ObservationIgnored var softwareMixing = true { didSet { applyMixer() } }
     /// Color FX knob → this deck's FX processor in the audio engine.
     @ObservationIgnored var fxState: FXState? { didSet { pushColorFX() } }

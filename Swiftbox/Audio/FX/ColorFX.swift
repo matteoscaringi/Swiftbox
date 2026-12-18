@@ -12,8 +12,9 @@ final class ColorFXProcessor {
     private var parameter: Smoother
     private var type: ColorFXType = .filter
 
-    private var filter = StereoSVF()          // main filter (FILTER, NOISE, CRUSH, SWEEP band-pass)
+    private var filter = StereoSVF()          // main filter (FILTER, CRUSH, NOISE's noise)
     private var wetFilter = StereoSVF()       // reverb / echo colouring
+    private var musicFilter = StereoSVF()     // NOISE: the track follows the sweep
     private let reverb: Reverb
     private let echo: DelayLine
     private var echoTime: Smoother
@@ -46,7 +47,7 @@ final class ColorFXProcessor {
             // New effect: start from the centre and clear old state, so nothing leaks across.
             type = params.type
             amount.reset(0)
-            filter.reset(); wetFilter.reset()
+            filter.reset(); wetFilter.reset(); musicFilter.reset()
             reverb.clear(); echo.clear(); pitch.clear()
             idleSamples = Int.max / 2
         }
@@ -88,6 +89,7 @@ final class ColorFXProcessor {
         }
         filter.sanitize()
         wetFilter.sanitize()
+        musicFilter.sanitize()
     }
 
     // MARK: Per-chunk coefficients
@@ -119,10 +121,17 @@ final class ColorFXProcessor {
             pitchRatio = powf(2, (neg ? -x : x))
             pitch.window = (0.03 + 0.06 * p) * sampleRate
         case .noise:
+            // White noise through a resonant filter whose cutoff follows the
+            // knob, so turning it sweeps a pitched "whoosh" up (HI) or down
+            // (LOW). PARAM sets the resonance (the noise's tone). The track
+            // is filtered the same way, more gently.
+            let q = 1.5 + 6 * p
             if neg {
-                filter.set(cutoff: 18_000 * powf(0.03, x), q: 1.2, sampleRate: sampleRate)
+                filter.set(cutoff: 9_000 * powf(0.012, x), q: q, sampleRate: sampleRate)        // 9 kHz → 110 Hz
+                musicFilter.set(cutoff: 20_000 * powf(0.03, x), q: 0.9, sampleRate: sampleRate)  // → 600 Hz
             } else {
-                filter.set(cutoff: 40 * powf(250, x), q: 1.2, sampleRate: sampleRate)
+                filter.set(cutoff: 250 * powf(64, x), q: q, sampleRate: sampleRate)             // 250 Hz → 16 kHz
+                musicFilter.set(cutoff: 20 * powf(60, x), q: 0.9, sampleRate: sampleRate)        // → 1.2 kHz
             }
         case .crush:
             if neg {
@@ -168,11 +177,16 @@ final class ColorFXProcessor {
             return (l + (pl - l) * mix, r + (pr - r) * mix)
 
         case .noise:
-            let n = noise.next() * x * 0.18
-            let fl = filter.tick(n, left: true), fr = filter.tick(n * 0.9 + noise.next() * x * 0.018, left: false)
-            let nl = neg ? fl.lp : fl.hp, nr = neg ? fr.lp : fr.hp
-            let duck = 1 - x * 0.25
-            return (l * duck + nl, r * duck + nr)
+            // Noise comes in quickly and is mostly a resonant band around the
+            // cutoff, which is what makes the sweep audible.
+            let level = min(1, x * 4) * 0.16
+            let nl0 = noise.next(), nr0 = nl0 * 0.7 + noise.next() * 0.3
+            let fl = filter.tick(nl0, left: true), fr = filter.tick(nr0, left: false)
+            // The band-pass is the sweep; LOW adds some low-pass body.
+            let nl = neg ? fl.bp + fl.lp * 0.3 : fl.bp * 1.3, nr = neg ? fr.bp + fr.lp * 0.3 : fr.bp * 1.3
+            let ml = musicFilter.tick(l, left: true), mr = musicFilter.tick(r, left: false)
+            let tl = neg ? ml.lp : ml.hp, tr = neg ? mr.lp : mr.hp
+            return (tl + nl * level, tr + nr * level)
 
         case .crush:
             // Sample-rate reduction (hold) and bit-depth reduction.

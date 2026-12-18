@@ -24,7 +24,7 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
     - the loop column: auto loop size with ‹ ›, and AU/MA to switch between auto and manual IN / OUT / RELOOP
     - CUE and PLAY
     - the jog display
-    - SYNC and MASTER, the tempo range, then Q (quantize) and MT (master tempo)
+    - SYNC and MASTER, the tempo range, then Q (quantize, per deck) and MT (master tempo)
   - There's no on-screen tempo fader. Tempo comes from the FLX10's fader.
   - Each stacked waveform shows the BPM and a live countdown to the next memory cue, rekordbox-style: -15.4, -15.3, -15.2, -15.1, -14.4 …, where the number after the dot is the beats left in the current bar. It turns orange in the last 4 bars and red in the last one.
   - The software mixer is optional (toolbar › Mixer). With the FLX10, the hardware mixer handles mixing.
@@ -39,6 +39,7 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
   - Each deck's CFX knob (the FLX10's, or the one in the FX strip) drives the selected effect. The centre is off, and left and right give the two variations.
   - PARAM sets the secondary parameter: filter resonance, reverb size, pitch grain size and so on.
   - PITCH shifts down or up by as much as an octave.
+  - NOISE sweeps filtered white noise with the knob: up towards HI, down towards LOW. The track is filtered with it, and PARAM sets the resonance.
   - Reverb and echo tails ring out after the knob returns to the centre.
 - **Beat FX.** The FLX10's 14, in the order of its FX select knob: LOW CUT ECHO, ECHO, MT DELAY, SPIRAL, REVERB, TRANS, ENIGMA JET, FLANGER, PHASER, STRETCH, SLIP ROLL, ROLL, MOBIUS (saw) and MOBIUS (triangle). They sync to the master deck's BPM.
   - BPM: **AUTO** follows the master deck, and **TAP** sets the tempo by hand (SHIFT + BEAT ◀ / ▶ on the FLX10).
@@ -46,7 +47,7 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
   - LFO and gate effects line up with the master deck's beat grid when switched on.
   - Delay, echo and reverb tails continue after OFF.
 - The FX strip sits between the waveforms and the decks; toggle it with **FX** in the toolbar. The effects are original DSP written for Swiftbox (state-variable filters, Freeverb, interpolated delay lines) and use about 1 % of one core in the worst case.
-- **Audio.** Real-time engine with variable-speed playback, vinyl-style scratching, jog pitch bend, time-stretch key lock and isolator-style EQ. The colour FX knob is a filter.
+- **Audio.** Real-time engine with variable-speed playback, vinyl-style scratching, jog pitch bend, time-stretch key lock and isolator-style EQ.
 
 ## DDJ-FLX10
 

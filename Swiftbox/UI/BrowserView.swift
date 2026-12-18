@@ -134,7 +134,7 @@ private struct TrackTable: View {
             .width(60)
 
             TableColumn("Key", value: \.key) { track in
-                Text(track.key).foregroundStyle(.green)
+                Text(track.key).foregroundStyle(CamelotKey.color(track.key))
             }
             .width(44)
 
