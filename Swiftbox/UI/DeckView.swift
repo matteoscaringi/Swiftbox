@@ -10,13 +10,13 @@ private struct DeckMetrics {
     var bar: CGFloat { compact ? 18 : 26 }                // menus, AU/MA, small buttons
     var tabs: CGFloat { compact ? 24 : 32 }
     var loopColumn: CGFloat { compact ? 92 : 116 }
-    var transportColumn: CGFloat { compact ? 50 : 68 }
+    var transportColumn: CGFloat { compact ? 52 : 72 }
     var buttonColumn: CGFloat { compact ? 44 : 58 }
     var font: CGFloat { compact ? 9 : 11 }
 
     /// Height of one pad row: two rows plus the pad-mode bar fill the control row.
     var padRow: CGFloat { (height - bar - 2 * gap - 4) / 2 }
-    var transport: CGFloat { min(transportColumn - 6, (height - bar - 2 * spacing) / 2) }
+    var transport: CGFloat { min(transportColumn - 4, (height - spacing) / 2) }
 }
 
 /// One deck, laid out like rekordbox: header and overview on top, then
@@ -50,12 +50,8 @@ struct DeckView: View {
                 LoopColumn(deck: deck, metrics: m)
                     .frame(width: m.loopColumn)
 
-                VStack(spacing: m.spacing) {
-                    TempoRangeMenu(deck: deck, metrics: m)
-                    Spacer(minLength: 0)
-                    TransportButtons(deck: deck, size: m.transport)
-                }
-                .frame(width: m.transportColumn)
+                TransportButtons(deck: deck, size: m.transport)
+                    .frame(width: m.transportColumn, height: m.height)
 
                 JogDisplay(deck: deck, compact: compact)
                     .frame(width: m.height, height: m.height)
@@ -127,11 +123,12 @@ private struct Cell<Label: View>: View {
 private struct DarkMenu<Content: View>: View {
     var title: String
     var metrics: DeckMetrics
+    var fill = false
     @ViewBuilder var content: Content
 
     var body: some View {
         Menu { content } label: {
-            HStack(spacing: metrics.compact ? 4 : 8) {
+            HStack(spacing: metrics.compact ? 3 : 6) {
                 Text(title)
                     .font(.system(size: metrics.font, weight: .bold))
                     .lineLimit(1)
@@ -139,7 +136,8 @@ private struct DarkMenu<Content: View>: View {
                     .font(.system(size: metrics.font - 1, weight: .bold))
             }
             .foregroundStyle(Color.primary.opacity(0.85))
-            .padding(.horizontal, metrics.compact ? 6 : 10)
+            .padding(.horizontal, fill ? 0 : (metrics.compact ? 6 : 10))
+            .frame(maxWidth: fill ? .infinity : nil)
             .frame(height: metrics.bar)
             .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.32)))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.07)))
@@ -148,39 +146,78 @@ private struct DarkMenu<Content: View>: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .fixedSize()
+        .fixedSize(horizontal: !fill, vertical: true)
     }
 }
 
 // MARK: - Tabs
 
+/// Pads / stems switcher: a slim vertical segmented control with a sliding
+/// highlight. The stems icon shows separation progress and a ready dot.
 private struct PanelTabs: View {
     let deck: Deck
     let metrics: DeckMetrics
+    @Namespace private var highlight
 
     var body: some View {
-        VStack(spacing: 0) {
-            tab(.pads, icon: "square.grid.2x2.fill", help: "Performance pads")
-            tab(.stems, icon: "square.stack.3d.up.fill", help: "Stems")
-            Spacer(minLength: 0)
+        VStack(spacing: 2) {
+            tab(.pads, icon: "square.grid.2x2", help: "Performance pads")
+            tab(.stems, icon: "square.stack.3d.up", help: "Stems")
         }
-        .frame(width: metrics.tabs)
+        .padding(3)
+        .background(Capsule().fill(Color.black.opacity(0.3)))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.06)))
+        .frame(width: metrics.tabs + 6)
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.28)))
+        .animation(.snappy(duration: 0.22), value: deck.panelTab)
     }
 
     private func tab(_ tab: DeckPanelTab, icon: String, help: String) -> some View {
         let selected = deck.panelTab == tab
         return Button { deck.panelTab = tab } label: {
-            Image(systemName: icon)
-                .font(.system(size: metrics.compact ? 11 : 15, weight: .semibold))
-                .foregroundStyle(selected ? Color.primary : Color.secondary.opacity(0.6))
-                .frame(width: metrics.tabs, height: metrics.tabs + (metrics.compact ? 6 : 12))
-                .background(RoundedRectangle(cornerRadius: 5).fill(selected ? Color.white.opacity(0.1) : .clear))
-                .contentShape(Rectangle())
+            Image(systemName: selected ? icon + ".fill" : icon)
+                .font(.system(size: metrics.compact ? 10 : 13, weight: .medium))
+                .foregroundStyle(selected ? Color.primary : Color.secondary)
+                .frame(width: metrics.tabs, height: metrics.tabs)
+                .background {
+                    if selected {
+                        Circle()
+                            .fill(Color.white.opacity(0.14))
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.1)))
+                            .matchedGeometryEffect(id: "tab", in: highlight)
+                    }
+                }
+                .overlay { if tab == .stems { stemBadge } }
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .help(help)
+    }
+
+    @ViewBuilder
+    private var stemBadge: some View {
+        switch deck.stemStatus {
+        case .separating(let fraction):
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .padding(1)
+        case .ready:
+            Circle()
+                .fill(Color.green)
+                .frame(width: 5, height: 5)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .padding(metrics.compact ? 2 : 3)
+        case .failed:
+            Circle()
+                .fill(Color.orange)
+                .frame(width: 5, height: 5)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .padding(metrics.compact ? 2 : 3)
+        case .off:
+            EmptyView()
+        }
     }
 }
 
@@ -260,9 +297,20 @@ private struct HotCuePad: View {
                     .strokeBorder(Color.white.opacity(color == nil ? 0.07 : 0.2))
                 Text(letter)
                     .font(.system(size: metrics.compact ? 10 : 13, weight: color == nil ? .regular : .bold))
-                    .foregroundStyle(color == nil ? Color.secondary : Color.black.opacity(0.75))
+                    .foregroundStyle(color == nil ? Color.secondary.opacity(0.7) : Color.black.opacity(0.75))
                     .padding(.leading, metrics.compact ? 6 : 9)
                     .padding(.top, metrics.compact ? 3 : 6)
+                if let cue = deck.hotCues[slot], !metrics.compact {
+                    HStack(spacing: 3) {
+                        if cue.loopEnd != nil { Image(systemName: "repeat").font(.system(size: 8, weight: .bold)) }
+                        Text(TimeFormat.minutesSeconds(cue.time))
+                            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    }
+                    .foregroundStyle(Color.black.opacity(0.55))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.leading, 9)
+                    .padding(.bottom, 6)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -392,8 +440,16 @@ private struct LoopColumn: View {
             case .auto:
                 Cell(active: deck.loopActive, tint: .green.opacity(0.75), height: big,
                      action: { deck.autoLoop(beats: deck.loopBeats) }) {
-                    Text(deck.loopBeats.beatText)
-                        .font(.system(size: metrics.compact ? 15 : 20, weight: .semibold).monospacedDigit())
+                    VStack(spacing: metrics.compact ? 0 : 2) {
+                        Text(deck.loopBeats.beatText)
+                            .font(.system(size: metrics.compact ? 15 : 22, weight: .semibold).monospacedDigit())
+                        if !metrics.compact {
+                            Text(deck.loopActive ? "LOOP ON" : "BEAT LOOP")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .tracking(0.6)
+                                .opacity(0.6)
+                        }
+                    }
                 }
                 .help(deck.loopActive ? "Exit loop" : "\(deck.loopBeats.beatText)-beat auto loop")
                 HStack(spacing: metrics.gap) {
@@ -459,7 +515,7 @@ private struct TempoRangeMenu: View {
     let metrics: DeckMetrics
 
     var body: some View {
-        DarkMenu(title: deck.tempoRange >= 100 ? "WIDE" : "±\(Int(deck.tempoRange))", metrics: metrics) {
+        DarkMenu(title: deck.tempoRange >= 100 ? "WIDE" : "±\(Int(deck.tempoRange))", metrics: metrics, fill: true) {
             ForEach([6.0, 8, 10, 16, 100], id: \.self) { range in
                 Button(range == 100 ? "WIDE" : "±\(Int(range))%") {
                     deck.tempoRange = range
@@ -477,7 +533,8 @@ private struct TransportButtons: View {
     @State private var cueHeld = false
 
     var body: some View {
-        VStack(spacing: size * 0.18) {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
             // CUE is press-and-hold, so it's a gesture rather than a Button.
             Text("CUE")
                 .font(.system(size: size * 0.24, weight: .semibold))
@@ -491,7 +548,7 @@ private struct TransportButtons: View {
                         .onChanged { _ in if !cueHeld { cueHeld = true; deck.cueDown() } }
                         .onEnded { _ in cueHeld = false; deck.cueUp() }
                 )
-
+            Spacer(minLength: 0)
             Button { deck.togglePlay() } label: {
                 Image(systemName: deck.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: size * 0.28, weight: .semibold))
@@ -502,6 +559,7 @@ private struct TransportButtons: View {
                     .contentShape(Circle())
             }
             .buttonStyle(PressableStyle())
+            Spacer(minLength: 0)
         }
     }
 }
@@ -521,6 +579,8 @@ private struct DeckButtons: View {
                 .help("Beat sync to the master deck")
             button("MASTER", on: deck.isMaster, tint: .orange) { app.setMaster(deck) }
                 .help("Make this the master deck")
+            Spacer(minLength: 0)
+            TempoRangeMenu(deck: deck, metrics: metrics)
             Spacer(minLength: 0)
             button("Q", on: app.settings.quantize, tint: .accentColor) { app.settings.quantize.toggle() }
                 .help("Quantize (all decks)")

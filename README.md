@@ -19,12 +19,12 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
 - **Layout.** Like rekordbox Performance mode: stacked enlarged waveforms on top, then the decks, then the browser. Switch between 2 and 4 decks.
   - Each deck has a rotating jog display that turns at 33⅓ rpm. Its centre shows BPM, tempo % and tempo range, and its ring shows track progress and cue markers. Drag the jog with the mouse to scratch.
   - Each deck's controls follow rekordbox's deck panel. From left to right:
-    - tabs for pads and stems
-    - 2×4 pads (A–D above E–H) with a pad-mode menu: HOT CUE, BEAT LOOP or BEAT JUMP
+    - a pads / stems switcher (the stems icon shows separation progress, then a green dot when ready)
+    - 2×4 pads (A–D above E–H) with a pad-mode menu: HOT CUE, BEAT LOOP or BEAT JUMP. Hot cue pads show their time.
     - the loop column: auto loop size with ‹ ›, and AU/MA to switch between auto and manual IN / OUT / RELOOP
-    - the tempo range menu, with CUE and PLAY below it
+    - CUE and PLAY
     - the jog display
-    - SYNC, MASTER, Q (quantize) and MT (master tempo)
+    - SYNC and MASTER, the tempo range, then Q (quantize) and MT (master tempo)
   - There's no on-screen tempo fader. Tempo comes from the FLX10's fader.
   - Each stacked waveform shows the BPM and a countdown in bars to the next memory cue. The countdown turns orange in the last 4 bars and red in the last one.
   - The software mixer is optional (toolbar › Mixer). With the FLX10, the hardware mixer handles mixing.
