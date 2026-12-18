@@ -7,6 +7,7 @@ struct HotCue: Hashable {
     var time: Double
     var color: Color
     var loopEnd: Double?
+    var darkText = true
 }
 
 enum DeckPanelTab { case pads, stems }
@@ -174,7 +175,8 @@ final class Deck: Identifiable {
             case .hot(let slot) where slot >= 0 && slot < 8:
                 hotCues[slot] = HotCue(time: cue.time,
                                        color: RekordboxPalette.hotCueColor(slot: slot, colorIndex: cue.colorIndex),
-                                       loopEnd: cue.loopEnd)
+                                       loopEnd: cue.loopEnd,
+                                       darkText: RekordboxPalette.prefersDarkText(colorIndex: cue.colorIndex))
             case .memory:
                 memoryCues.append(cue.time)
             default:
