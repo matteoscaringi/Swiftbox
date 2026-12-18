@@ -18,7 +18,8 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
   - Switch between them in the toolbar, with ⇧⌘W, or in Settings › General. Tracks rekordbox hasn't analysed get waveforms computed from the audio.
 - **Layout.** Like rekordbox Performance mode: stacked enlarged waveforms on top, then the decks, then the browser. Switch between 2 and 4 decks.
   - Each deck has a rotating jog display that turns at 33⅓ rpm. Its centre shows BPM, tempo % and tempo range, and its ring shows track progress and cue markers. Drag the jog with the mouse to scratch.
-  - Each deck also has a vertical tempo fader.
+  - Next to the jog, CUE and PLAY are stacked like on a CDJ. Then comes a four-column grid of controls: KEY / MASTER / SYNC / tempo range, hot cues A–D above E–H, loop and beat-jump buttons, and the stem buttons.
+  - There's no on-screen tempo fader. Tempo comes from the FLX10's fader, and the tempo range is set from the deck.
   - The software mixer is optional (toolbar › Mixer). With the FLX10, the hardware mixer handles mixing.
 - Streaming-only tracks (Spotify etc.) are hidden.
 - **Decks.** CDJ-style CUE, play, 8 hot cues, key lock, tempo ranges (±6/10/16 %, WIDE), BPM sync with phase alignment, master deck, auto loops, loop in/out, loop halve/double, beat jump and quantize.
