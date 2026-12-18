@@ -12,3 +12,6 @@ xcuserdata/
 
 # macOS
 .DS_Store
+
+# Stem model (105 MB, over GitHub's file limit): run Tools/fetch_model.sh
+Swiftbox/Resources/HTDemucs.mlpackage/

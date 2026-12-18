@@ -2,7 +2,10 @@
 
 A native macOS DJ app in SwiftUI with Liquid Glass. It uses your **rekordbox library directly**, so there is nothing to sync, and supports the **Pioneer DDJ-FLX10**.
 
-Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or build from source: open `Swiftbox.xcodeproj` in Xcode 26 or later and press ⌘R.
+Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or build from source:
+
+1. Run `Tools/fetch_model.sh` once. It downloads the stem model, which is too big for git (needs the GitHub CLI).
+2. Open `Swiftbox.xcodeproj` in Xcode 26 or later and press ⌘R.
 
 ## What's in it
 
@@ -19,6 +22,11 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
   - The software mixer is optional (toolbar › Mixer). With the FLX10, the hardware mixer handles mixing.
 - Streaming-only tracks (Spotify etc.) are hidden.
 - **Decks.** CDJ-style CUE, play, 8 hot cues, key lock, tempo ranges (±6/10/16 %, WIDE), BPM sync with phase alignment, master deck, auto loops, loop in/out, loop halve/double, beat jump and quantize.
+- **Stems.** Every track is split into vocals, instrumental, bass and drums when it loads. Each deck has VOCAL / INST / BASS / DRUMS buttons to mute and unmute them.
+  - Separation uses Meta's [HT-Demucs](https://github.com/facebookresearch/demucs) (MIT licence), converted to Core ML with `Tools/convert_htdemucs.py`. It takes about 30 s for a 5-minute track (measured on this Mac: 3.1 s per 30 s of audio).
+  - Stems are cached in `~/Library/Caches/app.swiftbox.Swiftbox/Stems` (about 30 MB per track, capped at 6 GB). Settings › General has the switch for automatic separation, the compute unit and a Clear button.
+  - **It runs on the GPU, not the Neural Engine.** The Neural Engine computes in fp16 internally, and HT-Demucs' normalisation layers don't survive that: stems come out at about 0–8 dB SNR against PyTorch (badly smeared), versus 53–63 dB on the GPU. The Neural Engine choice is still in Settings, marked experimental.
+  - With every stem on, playback is bit-identical to the original file. Only drums, bass and vocals are stored; INST is the original minus those three.
 - **Audio.** Real-time engine with variable-speed playback, vinyl-style scratching, jog pitch bend, time-stretch key lock and isolator-style EQ. The colour FX knob is a filter.
 
 ## DDJ-FLX10
@@ -39,12 +47,14 @@ Pioneer's official FLX10 MIDI message list wasn't available while building this,
 
 Overrides are saved. Use **Calibrate…** to measure the jog wheel resolution, so scratching matches the platter.
 
-LED feedback covers play, cue, sync, key lock, headphone cue, loop and the hot cue pads.
+LED feedback covers play, cue, sync, key lock, headphone cue, loop, the hot cue pads and the stem buttons.
+
+**Stem buttons** have no default MIDI messages, because the FLX10's stem messages aren't known here. Assign them once with **Learn** (Settings › Controller › Stem VOCAL / INST / BASS / DRUMS).
 
 ## Not done yet
 
 - Hot cues and loops set in Swiftbox are **not written back** to rekordbox (read-only by design).
-- Beat FX, pad modes beyond hot cue / beat loop / beat jump, sampler, stems, recording, the FLX10 jog displays, histories, and streaming tracks (shown with a cloud icon, not playable).
+- Stem FX and per-stem level knobs (stems are on/off only). Beat FX, pad modes beyond hot cue / beat loop / beat jump, sampler, recording, the FLX10 jog displays, histories, and streaming tracks (shown with a cloud icon, not playable).
 
 ## Source map
 
@@ -53,6 +63,8 @@ LED feedback covers play, cue, sync, key lock, headphone cue, loop and the hot c
 | `Library/` | SQLCipher decryptor, SQLite reader, rekordbox schema, smart playlists, ANLZ parser |
 | `Waveform/` | Waveform data (rekordbox or computed) and the tile renderer |
 | `Audio/` | Deck voice (playback/scratch/loops), per-deck chain (key lock, EQ, filter), CoreAudio output and routing |
+| `Stems/` | HT-Demucs separator (STFT/iSTFT and overlap-add in Accelerate, network in Core ML), stem cache |
 | `MIDI/` | CoreMIDI, FLX10 mapping and learn, controller logic and LEDs |
 | `Model/` | Deck and app state, settings |
 | `UI/` | SwiftUI views |
+| `Tools/` | `convert_htdemucs.py` (PyTorch → Core ML) and `fetch_model.sh` |

@@ -86,6 +86,8 @@ final class AppState {
             deck.tempoRange = settings.defaultTempoRange
             deck.keyLock = settings.keyLockDefault
             deck.quantize = settings.quantize
+            deck.autoStems = settings.autoSeparateStems
+            deck.stemComputeUnits = settings.stemCompute.computeUnits
         }
 
         midi.onMessage = { [controller] message in controller.handle(message) }
@@ -338,6 +340,10 @@ final class AppState {
         if old.bufferFrames != settings.bufferFrames { startAudio() }
         controller.vinylMode = settings.vinylMode
         controller.jogTicksPerRevolution = settings.jogTicksPerRevolution
+        for deck in decks {
+            deck.autoStems = settings.autoSeparateStems
+            deck.stemComputeUnits = settings.stemCompute.computeUnits
+        }
         if old.rekordboxPath != settings.rekordboxPath || old.databaseKey != settings.databaseKey {
             Task { await reloadLibrary() }
         }
@@ -396,6 +402,8 @@ final class AppState {
         case .browsePlaylists: movePlaylistSelection(relative)
         case .browsePress:
             if pressed { browserFocus = browserFocus == .tracks ? .playlists : .tracks }
+        case .stemToggle:
+            if pressed, let kind = StemKind(rawValue: binding.index) { deck.toggleStem(kind) }
         case .jogTouch, .jogScratch, .jogNudge, .jogSearch:
             break
         }
@@ -442,6 +450,10 @@ final class AppState {
             controller.setLED(ControlBinding(action: .reloopExit, deck: deck.id, index: 0), on: deck.loopActive)
             for slot in 0..<8 {
                 controller.setLED(ControlBinding(action: .hotCue, deck: deck.id, index: slot), on: deck.hotCues[slot] != nil)
+            }
+            for kind in StemKind.allCases {
+                controller.setLED(ControlBinding(action: .stemToggle, deck: deck.id, index: kind.rawValue),
+                                  on: deck.stemsReady && deck.stemActive[kind.rawValue])
             }
         }
     }

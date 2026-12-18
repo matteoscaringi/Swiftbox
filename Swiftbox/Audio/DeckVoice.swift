@@ -82,6 +82,22 @@ final class DeckVoice: @unchecked Sendable {
     private var currentRate: Double = 0
     private(set) var peak: Float = 0
 
+    // Stems: target gains [drums, bass, other, vocals] and the smoothed gains in use.
+    private var stems: StemData?
+    var stemGains: [Float] = [1, 1, 1, 1]
+    private var stemCurrent: [Float] = [1, 1, 1, 1]
+
+    func setStems(_ data: StemData?) {
+        lock.withLock {
+            stems = data
+            stemCurrent = stemGains
+        }
+    }
+
+    func setStemGain(_ kind: StemKind, _ gain: Float) {
+        lock.withLock { stemGains[kind.rawValue] = gain }
+    }
+
     var seconds: Double { position / fileSampleRate }
     var durationSeconds: Double { Double(frameCount) / fileSampleRate }
     var isLoaded: Bool { frameCount > 0 }
@@ -89,6 +105,7 @@ final class DeckVoice: @unchecked Sendable {
     func setTrack(_ data: PCMData?) {
         lock.withLock {
             pcm = data
+            stems = nil
             frameCount = data?.frames ?? 0
             fileSampleRate = data?.sampleRate ?? 44_100
             position = 0
@@ -169,6 +186,17 @@ final class DeckVoice: @unchecked Sendable {
 
         let L = pcm.left, R = pcm.right
         let ratio = fileSampleRate / outputSampleRate
+
+        // Stem mix: out = g_other·mix + Σ (g_s − g_other)·stem_s for drums, bass, vocals.
+        var useStems = false
+        var stemPointers: [UnsafeMutablePointer<Float16>] = []
+        if let stems, stems.frames == frameCount {
+            for i in 0..<4 where abs(stemGains[i] - 1) > 0.0001 || abs(stemCurrent[i] - 1) > 0.0001 { useStems = true }
+            if useStems { stemPointers = stems.channels }
+        }
+        var gD = stemCurrent[0], gB = stemCurrent[1], gO = stemCurrent[2], gV = stemCurrent[3]
+        let tD = stemGains[0], tB = stemGains[1], tO = stemGains[2], tV = stemGains[3]
+        let smoothing: Float = 0.0025
         let last = Double(frameCount - 1)
         let scratchTau = 0.018 * outputSampleRate
         var localPeak: Float = 0
@@ -195,6 +223,16 @@ final class DeckVoice: @unchecked Sendable {
                 let f = Float(position - Double(i0))
                 l = L[i0] + (L[i0 + 1] - L[i0]) * f
                 r = R[i0] + (R[i0 + 1] - R[i0]) * f
+                if useStems {
+                    gD += (tD - gD) * smoothing; gB += (tB - gB) * smoothing
+                    gO += (tO - gO) * smoothing; gV += (tV - gV) * smoothing
+                    @inline(__always) func stem(_ p: UnsafeMutablePointer<Float16>) -> Float {
+                        let a = Float(p[i0]); return a + (Float(p[i0 + 1]) - a) * f
+                    }
+                    let dD = gD - gO, dB = gB - gO, dV = gV - gO
+                    l = gO * l + dD * stem(stemPointers[0]) + dB * stem(stemPointers[2]) + dV * stem(stemPointers[4])
+                    r = gO * r + dD * stem(stemPointers[1]) + dB * stem(stemPointers[3]) + dV * stem(stemPointers[5])
+                }
             }
             outL[i] = l
             outR[i] = r
@@ -214,6 +252,12 @@ final class DeckVoice: @unchecked Sendable {
             }
         }
 
+        // Element-wise so the audio thread never allocates.
+        if useStems {
+            stemCurrent[0] = gD; stemCurrent[1] = gB; stemCurrent[2] = gO; stemCurrent[3] = gV
+        } else {
+            for i in 0..<4 { stemCurrent[i] = stemGains[i] }
+        }
         bend *= max(0, 1 - Double(n) / (0.15 * outputSampleRate))
         peak = max(localPeak, peak * 0.85)
     }

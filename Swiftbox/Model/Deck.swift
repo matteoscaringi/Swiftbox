@@ -1,4 +1,5 @@
 import AppKit
+import CoreML
 import Observation
 import SwiftUI
 
@@ -6,6 +7,13 @@ struct HotCue: Hashable {
     var time: Double
     var color: Color
     var loopEnd: Double?
+}
+
+enum StemStatus: Equatable {
+    case off
+    case separating(Double)
+    case ready
+    case failed(String)
 }
 
 enum CrossfaderAssign: String, CaseIterable, Codable, Identifiable {
@@ -23,6 +31,10 @@ final class Deck: Identifiable {
     @ObservationIgnored private var loadToken = UUID()
     @ObservationIgnored private var cuePreviewing = false
     @ObservationIgnored private var pendingLoopIn = false
+    @ObservationIgnored private var loadedPCM: PCMData?
+    @ObservationIgnored private var stemCancel: CancelFlag?
+    @ObservationIgnored var autoStems = true
+    @ObservationIgnored var stemComputeUnits: MLComputeUnits = .cpuAndGPU
 
     var track: Track?
     var analysis = TrackAnalysis()
@@ -45,6 +57,10 @@ final class Deck: Identifiable {
     var loopBeats: Double = 4
     var isMaster = false
     var syncEnabled = false
+
+    // Stems
+    var stemStatus: StemStatus = .off
+    var stemActive: [Bool] = [true, true, true, true]
 
     // Mixer
     var trim: Double = 0.5 { didSet { applyMixer() } }
@@ -100,6 +116,12 @@ final class Deck: Identifiable {
         exitLoop()
         syncEnabled = false
         voice.setTrack(nil)
+        loadedPCM = nil
+        stemCancel?.cancel()
+        stemCancel = nil
+        stemStatus = .off
+        stemActive = [true, true, true, true]
+        for kind in StemKind.allCases { voice.setStemGain(kind, 1) }
 
         Task.detached(priority: .userInitiated) {
             do {
@@ -128,6 +150,7 @@ final class Deck: Identifiable {
     private func finishLoading(pcm: PCMData, analysis: TrackAnalysis, images: WaveformImages,
                                artwork: NSImage?, cues: [CuePoint]) {
         voice.setTrack(pcm)
+        loadedPCM = pcm
         self.analysis = analysis
         self.waveform = analysis.waveform
         self.images = images
@@ -150,6 +173,66 @@ final class Deck: Identifiable {
         isLoading = false
         applyTempo()
         seek(to: cuePoint)
+        if autoStems { separateStems() }
+    }
+
+    // MARK: Stems
+
+    var stemsReady: Bool { stemStatus == .ready }
+
+    func separateStems() {
+        guard let track, let pcm = loadedPCM else { return }
+        switch stemStatus {
+        case .separating, .ready: return
+        case .off, .failed: break
+        }
+        guard StemService.shared.isModelInstalled else {
+            stemStatus = .failed("Stem model not installed")
+            return
+        }
+        let cancel = CancelFlag()
+        stemCancel = cancel
+        let token = loadToken
+        stemStatus = .separating(0)
+        let units = stemComputeUnits
+        let started = Date()
+        Task {
+            do {
+                let data = try await StemService.shared.stems(for: track, pcm: pcm, units: units, cancel: cancel) { fraction in
+                    Task { @MainActor in
+                        if self.loadToken == token, case .separating = self.stemStatus {
+                            self.stemStatus = .separating(fraction)
+                        }
+                    }
+                }
+                guard self.loadToken == token else { return }
+                self.voice.setStems(data)
+                self.stemStatus = .ready
+                #if DEBUG
+                print("[stems] deck \(self.id + 1): \(track.title) ready in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+                #endif
+            } catch is CancellationError {
+                // A new track was loaded.
+            } catch {
+                if self.loadToken == token { self.stemStatus = .failed(error.localizedDescription) }
+                #if DEBUG
+                print("[stems] deck \(self.id + 1) failed: \(error)")
+                #endif
+            }
+        }
+    }
+
+    func toggleStem(_ kind: StemKind) {
+        setStem(kind, active: !stemActive[kind.rawValue])
+    }
+
+    func setStem(_ kind: StemKind, active: Bool) {
+        guard stemsReady else {
+            if case .off = stemStatus { separateStems() }
+            return
+        }
+        stemActive[kind.rawValue] = active
+        voice.setStemGain(kind, active ? 1 : 0)
     }
 
     func rerenderWaveform(style: WaveformStyle) {

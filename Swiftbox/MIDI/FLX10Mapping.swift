@@ -9,6 +9,7 @@ enum ControlAction: String, Codable, CaseIterable, Sendable {
     case load
     case trim, eqHigh, eqMid, eqLow, filter, fader, headphoneCue
     case crossfader, browse, browsePress, browsePlaylists
+    case stemToggle
 
     var isGlobal: Bool { [.crossfader, .browse, .browsePress, .browsePlaylists].contains(self) }
 
@@ -52,6 +53,7 @@ enum ControlAction: String, Codable, CaseIterable, Sendable {
         case .browse: return "Browse (Tracks)"
         case .browsePress: return "Browse Push"
         case .browsePlaylists: return "Browse (Playlists, Shift)"
+        case .stemToggle: return "Stem"
         }
     }
 }
@@ -66,6 +68,7 @@ struct ControlBinding: Hashable, Codable, Identifiable, Sendable {
     var title: String {
         var text = action.title
         if [.hotCue, .hotCueDelete].contains(action) { text += " \(["A", "B", "C", "D", "E", "F", "G", "H"][index % 8])" }
+        if action == .stemToggle { text += " \(StemKind(rawValue: index)?.title ?? "")" }
         if action == .beatLoop { text += " \(FLX10Mapping.beatLoopSizes[index % 8].beatText)" }
         if action == .beatJump { text += " \(FLX10Mapping.beatJumps[index % 8] > 0 ? "+" : "")\(FLX10Mapping.beatJumps[index % 8].beatText)" }
         return text
@@ -88,8 +91,16 @@ struct MIDIAddress: Hashable, Codable, Sendable {
         number = message.data1
     }
 
+    /// Placeholder for controls with no default message (learn them in Settings).
+    static func unassigned(_ slot: Int) -> MIDIAddress {
+        MIDIAddress(kind: .note, channel: 15, number: UInt8(0x60 + slot % 32))
+    }
+
+    var isUnassigned: Bool { channel == 15 && number >= 0x60 }
+
     var text: String {
-        String(format: "%@ ch%d 0x%02X", kind == .note ? "Note" : "CC", Int(channel) + 1, number)
+        if isUnassigned { return "Not assigned" }
+        return String(format: "%@ ch%d 0x%02X", kind == .note ? "Note" : "CC", Int(channel) + 1, number)
     }
 }
 
@@ -138,6 +149,12 @@ enum FLX10Mapping {
             cc(.fader, deck, ch, 0x13)
             cc(.filter, deck, 6, 0x17 + deck)
             note(.load, deck, 6, 0x46 + deck)
+
+            // Stem buttons: the FLX10's stem messages aren't documented here — learn them.
+            for kind in StemKind.allCases {
+                map[ControlBinding(action: .stemToggle, deck: deck, index: kind.rawValue)] =
+                    MIDIAddress.unassigned(deck * 4 + kind.rawValue)
+            }
 
             let pads = 7 + deck * 2
             for i in 0..<8 {

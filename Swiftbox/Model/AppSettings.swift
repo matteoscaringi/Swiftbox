@@ -24,6 +24,8 @@ struct AppSettings: Codable, Equatable {
     var defaultTempoRange: Double = 8
     var keyLockDefault = true
     var showMixer = false
+    var autoSeparateStems = true
+    var stemCompute: StemComputeChoice = .gpu
 
     private static let storageKey = "settings.v1"
 
@@ -66,5 +68,7 @@ extension AppSettings {
         defaultTempoRange = value(.defaultTempoRange, d.defaultTempoRange)
         keyLockDefault = value(.keyLockDefault, d.keyLockDefault)
         showMixer = value(.showMixer, d.showMixer)
+        autoSeparateStems = value(.autoSeparateStems, d.autoSeparateStems)
+        stemCompute = value(.stemCompute, d.stemCompute)
     }
 }

@@ -36,6 +36,7 @@ struct DeckView: View {
                     }
                     HotCuePads(deck: deck, padHeight: compact ? 22 : 30)
                     LoopControls(deck: deck)
+                    StemControls(deck: deck, compact: compact)
                 }
 
                 TempoFader(deck: deck, compact: compact)
@@ -255,5 +256,84 @@ private struct LoopControls: View {
                 .help("Beat jump +4")
         }
         .buttonStyle(DeckButtonStyle())
+    }
+}
+
+extension StemKind {
+    var color: Color {
+        switch self {
+        case .vocals: return Color(red: 1.0, green: 0.78, blue: 0.22)
+        case .other: return Color(red: 0.36, green: 0.86, blue: 0.52)
+        case .bass: return Color(red: 1.0, green: 0.38, blue: 0.36)
+        case .drums: return Color(red: 0.36, green: 0.62, blue: 1.0)
+        }
+    }
+}
+
+/// Stem mute buttons (VOCAL / INST / BASS / DRUMS) and separation status.
+private struct StemControls: View {
+    let deck: Deck
+    var compact: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach([StemKind.vocals, .other, .bass, .drums]) { kind in
+                let ready = deck.stemsReady
+                let active = ready && deck.stemActive[kind.rawValue]
+                Button { deck.toggleStem(kind) } label: {
+                    Text(kind.title)
+                        .font(.system(size: compact ? 8.5 : 9.5, weight: .bold))
+                        .tracking(0.3)
+                        .strikethrough(ready && !active, color: .secondary)
+                        .foregroundStyle(active ? Color.black.opacity(0.8) : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: compact ? 18 : 22)
+                        .background(RoundedRectangle(cornerRadius: 5)
+                            .fill(active ? AnyShapeStyle(kind.color.opacity(0.85)) : AnyShapeStyle(Color.white.opacity(0.045))))
+                        .overlay(RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(ready ? kind.color.opacity(active ? 0 : 0.5) : Color.white.opacity(0.08)))
+                        .opacity(ready ? 1 : 0.45)
+                }
+                .buttonStyle(PressableStyle())
+                .help(ready ? "\(active ? "Mute" : "Unmute") \(kind.title.lowercased())" : "Stems aren't ready yet")
+            }
+            StemStatusView(deck: deck, compact: compact)
+                .frame(width: compact ? 54 : 64, alignment: .trailing)
+        }
+    }
+}
+
+private struct StemStatusView: View {
+    let deck: Deck
+    var compact: Bool
+
+    var body: some View {
+        switch deck.stemStatus {
+        case .off:
+            Button("STEMS") { deck.separateStems() }
+                .buttonStyle(DeckButtonStyle())
+                .disabled(!deck.isLoaded)
+                .help("Separate this track into stems")
+        case .separating(let fraction):
+            HStack(spacing: 4) {
+                ProgressView(value: fraction)
+                    .progressViewStyle(.circular)
+                    .controlSize(.mini)
+                Text("\(Int(fraction * 100))%")
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            .help("Separating stems on the GPU…")
+        case .ready:
+            Text("STEMS")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.green.opacity(0.8))
+        case .failed(let message):
+            Button { deck.separateStems() } label: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            .buttonStyle(.plain)
+            .help("\(message) — click to retry")
+        }
     }
 }

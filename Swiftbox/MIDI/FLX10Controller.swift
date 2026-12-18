@@ -49,7 +49,7 @@ final class FLX10Controller: @unchecked Sendable {
     func assign(_ address: MIDIAddress, to binding: ControlBinding) {
         var map = lock.withLock { bindings }
         for (other, existing) in map where existing == address && other != binding {
-            map[other] = MIDIAddress(kind: .note, channel: 15, number: 127) // unassign the old one
+            map[other] = MIDIAddress.unassigned(127) // unassign the old one
         }
         map[binding] = address
         install(map)
@@ -63,7 +63,7 @@ final class FLX10Controller: @unchecked Sendable {
 
     private func install(_ map: [ControlBinding: MIDIAddress]) {
         var reverse: [MIDIAddress: ControlBinding] = [:]
-        for (binding, address) in map { reverse[address] = binding }
+        for (binding, address) in map where !address.isUnassigned { reverse[address] = binding }
         lock.withLock {
             bindings = map
             lookup = reverse
@@ -150,7 +150,7 @@ final class FLX10Controller: @unchecked Sendable {
     // MARK: LED feedback (main thread)
 
     func setLED(_ binding: ControlBinding, on: Bool) {
-        guard let address = address(for: binding), address.kind == .note else { return }
+        guard let address = address(for: binding), address.kind == .note, !address.isUnassigned else { return }
         let value: UInt8 = on ? 0x7F : 0x00
         let changed = lock.withLock { () -> Bool in
             if ledCache[address] == value { return false }

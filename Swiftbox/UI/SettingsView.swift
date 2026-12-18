@@ -14,6 +14,7 @@ struct SettingsView: View {
 
 private struct GeneralSettings: View {
     @Environment(AppState.self) private var app
+    @State private var cacheSize = 0
 
     var body: some View {
         @Bindable var app = app
@@ -32,6 +33,26 @@ private struct GeneralSettings: View {
                     Text("\(Int(app.settings.zoomSeconds)) s").monospacedDigit().frame(width: 40)
                 }
             }
+            Section {
+                Toggle("Separate stems automatically when a track loads", isOn: $app.settings.autoSeparateStems)
+                Picker("Run separation on", selection: $app.settings.stemCompute) {
+                    ForEach(StemComputeChoice.allCases) { Text($0.rawValue).tag($0) }
+                }
+                LabeledContent("Model", value: StemService.shared.isModelInstalled ? "HT-Demucs (Core ML)" : "Not installed")
+                LabeledContent("Cache") {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(cacheSize), countStyle: .file))
+                    Button("Clear") {
+                        StemService.shared.clearCache()
+                        cacheSize = 0
+                    }
+                }
+            } header: {
+                Text("Stems")
+            } footer: {
+                Text("Stems are separated with Meta's HT-Demucs model in Core ML and cached on disk. The Neural Engine runs this model in fp16, which audibly degrades the stems, so the GPU is the default.")
+            }
+            .onAppear { cacheSize = StemService.shared.cacheSize }
+
             Section("Decks") {
                 Picker("Layout", selection: $app.settings.deckCount) {
                     Text("2 Decks").tag(2)
