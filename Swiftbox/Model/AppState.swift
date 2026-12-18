@@ -133,6 +133,18 @@ final class AppState {
         if let count = ProcessInfo.processInfo.environment["SWIFTBOX_DEBUG_DECKS"].flatMap(Int.init) {
             settings.deckCount = count
         }
+        if let panel = ProcessInfo.processInfo.environment["SWIFTBOX_DEBUG_PANEL"] {
+            // e.g. "stems,beatloop,manual" for deck 1, the rest stay default
+            for item in panel.split(separator: ",") {
+                switch item {
+                case "stems": decks[0].panelTab = .stems
+                case "beatloop": decks[1].padMode = .beatLoop
+                case "beatjump": decks[1].padMode = .beatJump
+                case "manual": decks[1].loopMode = .manual
+                default: break
+                }
+            }
+        }
         if let ids = ProcessInfo.processInfo.environment["SWIFTBOX_DEBUG_LOAD"] {
             for (index, id) in ids.split(separator: ",").enumerated() { load(trackID: String(id), into: index) }
         }

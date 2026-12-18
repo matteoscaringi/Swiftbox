@@ -157,6 +157,7 @@ private struct LaneLabel: View {
                     if deck.isMaster {
                         Text("MASTER").font(.system(size: 8, weight: .bold)).foregroundStyle(.orange)
                     }
+                    MemoryCueCountdown(deck: deck)
                 }
             }
             .padding(.horizontal, 5)
@@ -166,6 +167,29 @@ private struct LaneLabel: View {
             .padding(.top, 10)
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// Countdown to the next memory cue, like rekordbox: "▼ 16.0 Bars".
+/// Turns orange in the last 4 bars and red in the last bar.
+private struct MemoryCueCountdown: View {
+    let deck: Deck
+
+    var body: some View {
+        if let countdown = deck.nextMemoryCueCountdown() {
+            let bars = countdown.bars
+            let urgency = bars ?? countdown.seconds / 8
+            HStack(spacing: 3) {
+                Image(systemName: "arrowtriangle.down.fill")
+                    .font(.system(size: 7))
+                    .foregroundStyle(.red)
+                Text(bars.map { String(format: "%.1f Bars", $0) } ?? String(format: "%.1f s", countdown.seconds))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(urgency < 1 ? Color.red : urgency < 4 ? Color.orange : Color.primary.opacity(0.85))
+            }
+            .padding(.leading, 4)
+            .help("Next memory cue")
+        }
     }
 }
 

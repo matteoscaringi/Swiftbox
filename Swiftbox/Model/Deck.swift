@@ -9,6 +9,15 @@ struct HotCue: Hashable {
     var loopEnd: Double?
 }
 
+enum DeckPanelTab { case pads, stems }
+
+enum PadMode: String, CaseIterable, Identifiable {
+    case hotCue = "HOT CUE", beatLoop = "BEAT LOOP", beatJump = "BEAT JUMP"
+    var id: String { rawValue }
+}
+
+enum LoopMode { case auto, manual }
+
 enum StemStatus: Equatable {
     case off
     case separating(Double)
@@ -57,6 +66,11 @@ final class Deck: Identifiable {
     var loopBeats: Double = 4
     var isMaster = false
     var syncEnabled = false
+
+    // On-screen panel state (pads/stems tab, pad mode, loop mode).
+    var panelTab: DeckPanelTab = .pads
+    var padMode: PadMode = .hotCue
+    var loopMode: LoopMode = .auto
 
     // Stems
     var stemStatus: StemStatus = .off
@@ -378,6 +392,22 @@ final class Deck: Identifiable {
             if beats[mid].time <= time { lo = mid } else { hi = mid - 1 }
         }
         return lo
+    }
+
+    /// Position on the beat grid in beats (fractional), or nil without a grid.
+    func beatPosition(at time: Double) -> Double? {
+        guard let index = beatIndex(at: time) else { return nil }
+        return Double(index) + (time - analysis.beats[index].time) / beatLength(at: time)
+    }
+
+    /// Next memory cue ahead of the playhead and how far away it is, in bars
+    /// (beat grid) or seconds (no grid).
+    func nextMemoryCueCountdown() -> (bars: Double?, seconds: Double)? {
+        let now = currentTime
+        guard let cue = memoryCues.first(where: { $0 > now + 0.02 }) else { return nil }
+        var bars: Double?
+        if let a = beatPosition(at: now), let b = beatPosition(at: cue) { bars = max(0, b - a) / 4 }
+        return (bars, cue - now)
     }
 
     func beatPhase(at time: Double) -> Double {
