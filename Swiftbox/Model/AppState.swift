@@ -36,6 +36,12 @@ final class AppState {
     var masterVolume: Double = 0.85
     var headphoneMix: Double = 0.0
 
+    // Beat FX (type and target live in settings)
+    var beatFXOn = false
+    var beatFXBeats: Double = 0.75
+    var beatFXLevel: Double = 0.5
+    @ObservationIgnored var beatFXPhaseGeneration = 0
+
     // Controller
     var midiInputs: [String] = []
     var controllerConnected = false
@@ -61,6 +67,10 @@ final class AppState {
         self.decks = decks
         audio = AudioOutput(voices: decks.map(\.voice))
         controller = FLX10Controller(voices: decks.map(\.voice), midi: midi)
+        for deck in decks { deck.fxState = audio.fx }
+        beatFXBeats = settings.beatFXType.defaultBeats
+        pushColorFXSettings()
+        pushBeatFX(resync: true)
     }
 
     var visibleDecks: [Deck] { Array(decks.prefix(settings.deckCount)) }
@@ -148,6 +158,7 @@ final class AppState {
         if let ids = ProcessInfo.processInfo.environment["SWIFTBOX_DEBUG_LOAD"] {
             for (index, id) in ids.split(separator: ",").enumerated() { load(trackID: String(id), into: index) }
         }
+        if ProcessInfo.processInfo.environment["SWIFTBOX_DEBUG_FXTEST"] != nil { runFXTest() }
         if let beats = ProcessInfo.processInfo.environment["SWIFTBOX_DEBUG_SEEK_BEATS"].flatMap(Double.init) {
             // Move deck 1 this many beats past its first beat once it has loaded.
             let deck = decks[0]
@@ -196,6 +207,7 @@ final class AppState {
             }
         }
         updateMixer()
+        updateFXTempo()
         updateLEDs()
     }
 
@@ -326,7 +338,10 @@ final class AppState {
         audio.mix.masterChannel = 0
         audio.mix.cueChannel = channels >= 4 ? 2 : 0
         audio.mix.deckChannels = [0, 2, 4, 6]
-        for deck in decks { deck.softwareMixing = mode == .softwareMixer }
+        for deck in decks {
+            deck.softwareMixing = mode == .softwareMixer
+            deck.colorFXActive = mode == .softwareMixer || settings.colorFXWithControllerMixer
+        }
     }
 
     private func updateMixer() {
@@ -357,7 +372,15 @@ final class AppState {
         if old.quantize != settings.quantize {
             decks.forEach { $0.quantize = settings.quantize }
         }
-        if old.routing != settings.routing { configureRouting() }
+        if old.routing != settings.routing || old.colorFXWithControllerMixer != settings.colorFXWithControllerMixer {
+            configureRouting()
+        }
+        if old.colorFXType != settings.colorFXType || old.colorFXParameter != settings.colorFXParameter {
+            pushColorFXSettings()
+        }
+        if old.beatFXType != settings.beatFXType || old.beatFXTarget != settings.beatFXTarget {
+            pushBeatFX(resync: true)
+        }
         if old.bufferFrames != settings.bufferFrames { startAudio() }
         controller.vinylMode = settings.vinylMode
         controller.jogTicksPerRevolution = settings.jogTicksPerRevolution
@@ -425,6 +448,16 @@ final class AppState {
             if pressed { browserFocus = browserFocus == .tracks ? .playlists : .tracks }
         case .stemToggle:
             if pressed, let kind = StemKind(rawValue: binding.index) { deck.toggleStem(kind) }
+        case .colorFXSelect:
+            if pressed, let type = ColorFXType(rawValue: binding.index) { settings.colorFXType = type }
+        case .colorFXParameter: settings.colorFXParameter = value
+        case .beatFXOn: if pressed { toggleBeatFX() }
+        case .beatFXSelect: if pressed { stepBeatFXType(1) }
+        case .beatFXBeatDown: if pressed { stepBeatFXBeats(-1) }
+        case .beatFXBeatUp: if pressed { stepBeatFXBeats(1) }
+        case .beatFXLevel: setBeatFXLevel(value)
+        case .beatFXTarget:
+            if pressed, let target = BeatFXTarget(rawValue: binding.index) { settings.beatFXTarget = target }
         case .jogTouch, .jogScratch, .jogNudge, .jogSearch:
             break
         }
@@ -462,6 +495,13 @@ final class AppState {
 
     private func updateLEDs() {
         guard controllerConnected else { return }
+        controller.setLED(ControlBinding(action: .beatFXOn, deck: 0, index: 0), on: beatFXOn)
+        for type in ColorFXType.allCases {
+            controller.setLED(ControlBinding(action: .colorFXSelect, deck: 0, index: type.rawValue), on: settings.colorFXType == type)
+        }
+        for target in BeatFXTarget.allCases {
+            controller.setLED(ControlBinding(action: .beatFXTarget, deck: 0, index: target.rawValue), on: settings.beatFXTarget == target)
+        }
         for deck in decks {
             controller.setLED(ControlBinding(action: .play, deck: deck.id, index: 0), on: deck.isPlaying)
             controller.setLED(ControlBinding(action: .cue, deck: deck.id, index: 0), on: deck.isLoaded && !deck.isPlaying)

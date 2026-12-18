@@ -12,7 +12,11 @@ struct PerformanceView: View {
 
         VStack(spacing: 8) {
             WaveformStack(decks: four ? [app.decks[2], app.decks[0], app.decks[1], app.decks[3]] : decks,
-                          laneHeight: four ? 64 : 104)
+                          laneHeight: four ? (app.settings.showFX ? 52 : 64) : 104)
+
+            if app.settings.showFX {
+                FXBar()
+            }
 
             HStack(alignment: .top, spacing: 8) {
                 if four {

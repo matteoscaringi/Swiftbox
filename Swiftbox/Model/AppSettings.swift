@@ -26,6 +26,12 @@ struct AppSettings: Codable, Equatable {
     var showMixer = false
     var autoSeparateStems = true
     var stemCompute: StemComputeChoice = .gpu
+    var colorFXType: ColorFXType = .filter
+    var colorFXParameter: Double = 0.5
+    var beatFXType: BeatFXType = .echo
+    var beatFXTarget: BeatFXTarget = .master
+    var colorFXWithControllerMixer = true
+    var showFX = true
 
     private static let storageKey = "settings.v1"
 
@@ -70,5 +76,11 @@ extension AppSettings {
         showMixer = value(.showMixer, d.showMixer)
         autoSeparateStems = value(.autoSeparateStems, d.autoSeparateStems)
         stemCompute = value(.stemCompute, d.stemCompute)
+        colorFXType = value(.colorFXType, d.colorFXType)
+        colorFXParameter = value(.colorFXParameter, d.colorFXParameter)
+        beatFXType = value(.beatFXType, d.beatFXType)
+        beatFXTarget = value(.beatFXTarget, d.beatFXTarget)
+        colorFXWithControllerMixer = value(.colorFXWithControllerMixer, d.colorFXWithControllerMixer)
+        showFX = value(.showFX, d.showFX)
     }
 }

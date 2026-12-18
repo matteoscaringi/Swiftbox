@@ -53,6 +53,15 @@ private struct GeneralSettings: View {
             }
             .onAppear { cacheSize = StemService.shared.cacheSize }
 
+            Section {
+                Toggle("Show the FX strip", isOn: $app.settings.showFX)
+                Toggle("Apply Color FX in Swiftbox with the controller mixer", isOn: $app.settings.colorFXWithControllerMixer)
+            } header: {
+                Text("Effects")
+            } footer: {
+                Text("With the controller mixer, the FLX10 mixes the decks itself. Swiftbox still applies Color FX to each deck before sending it to the controller. Turn this off if your controller already filters the channel when you turn its CFX knob. Beat FX on MASTER runs on every deck with the controller mixer, so its tails stop when a channel fader closes.")
+            }
+
             Section("Decks") {
                 Picker("Layout", selection: $app.settings.deckCount) {
                     Text("2 Decks").tag(2)

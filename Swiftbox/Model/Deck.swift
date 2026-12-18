@@ -38,6 +38,10 @@ final class Deck: Identifiable {
     @ObservationIgnored weak var chain: DeckChain? { didSet { applyTempo(); applyMixer() } }
     @ObservationIgnored var quantize = true
     @ObservationIgnored var softwareMixing = true { didSet { applyMixer() } }
+    /// Color FX knob → this deck's FX processor in the audio engine.
+    @ObservationIgnored var fxState: FXState? { didSet { pushColorFX() } }
+    /// False when the controller's own mixer should handle the CFX knob instead.
+    @ObservationIgnored var colorFXActive = true { didSet { pushColorFX() } }
     @ObservationIgnored private var loadToken = UUID()
     @ObservationIgnored private var cuePreviewing = false
     @ObservationIgnored private var pendingLoopIn = false
@@ -521,11 +525,28 @@ final class Deck: Identifiable {
         guard let chain else { return }
         if softwareMixing {
             chain.setEQ(low: eqDecibels(eqLow), mid: eqDecibels(eqMid), high: eqDecibels(eqHigh))
-            chain.setFilter(filter)
         } else {
-            // The FLX10's hardware mixer handles EQ and filter.
+            // The FLX10's hardware mixer handles EQ.
             chain.setEQ(low: 0, mid: 0, high: 0)
-            chain.setFilter(0.5)
+        }
+        pushColorFX()
+    }
+
+    /// CFX knob (0…1, centre 0.5) → −1…1 with a small centre dead zone, so a
+    /// hardware knob resting a hair off-centre leaves the sound untouched.
+    var colorFXAmount: Float {
+        let v = Float((filter - 0.5) * 2)
+        let dead: Float = 0.03
+        guard abs(v) > dead else { return 0 }
+        return (v - (v > 0 ? dead : -dead)) / (1 - dead)
+    }
+
+    func pushColorFX() {
+        let amount = colorFXAmount
+        let active = colorFXActive
+        fxState?.setColorFX(id) {
+            $0.amount = amount
+            $0.enabled = active
         }
     }
 }

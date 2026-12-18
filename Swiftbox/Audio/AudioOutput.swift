@@ -29,7 +29,16 @@ final class MixState: @unchecked Sendable {
 final class AudioOutput: @unchecked Sendable {
     let voices: [DeckVoice]
     let mix = MixState()
+    let fx = FXState()
     private(set) var chains: [DeckChain] = []
+    private var colorFX: [ColorFXProcessor] = []
+    private var deckBeatFX: [BeatFXProcessor] = []
+    private var masterBeatFX: BeatFXProcessor?
+    private let colorParams = UnsafeMutablePointer<ColorFXParams>.allocate(capacity: 4)
+    #if DEBUG
+    /// Test meters (RMS of the last buffer): deck 1 before / after its FX, and the master bus.
+    var debugDeckPre: Float = 0, debugDeckPost: Float = 0, debugMaster: Float = 0
+    #endif
     private(set) var device: AudioDevice?
     private(set) var channelCount = 2
     private var unit: AudioUnit?
@@ -42,12 +51,14 @@ final class AudioOutput: @unchecked Sendable {
         self.voices = voices
         cueL = .allocate(capacity: Int(maxFrames))
         cueR = .allocate(capacity: Int(maxFrames))
+        colorParams.initialize(repeating: ColorFXParams(), count: 4)
     }
 
     deinit {
         stop()
         cueL.deallocate()
         cueR.deallocate()
+        colorParams.deinitialize(count: 4).deallocate()
     }
 
     func start(device: AudioDevice, bufferFrames: UInt32) throws {
@@ -57,6 +68,10 @@ final class AudioOutput: @unchecked Sendable {
             voice.outputSampleRate = device.sampleRate
             return try DeckChain(voice: voice, sampleRate: device.sampleRate, maxFrames: maxFrames)
         }
+        // FX processors are built for the device's sample rate.
+        let newColorFX = voices.map { _ in ColorFXProcessor(sampleRate: device.sampleRate) }
+        let newDeckBeatFX = voices.map { _ in BeatFXProcessor(sampleRate: device.sampleRate) }
+        let newMasterBeatFX = BeatFXProcessor(sampleRate: device.sampleRate)
 
         var description = AudioComponentDescription(componentType: kAudioUnitType_Output,
                                                     componentSubType: kAudioUnitSubType_HALOutput,
@@ -92,6 +107,9 @@ final class AudioOutput: @unchecked Sendable {
 
         lock.withLock {
             chains = newChains
+            colorFX = newColorFX
+            deckBeatFX = newDeckBeatFX
+            masterBeatFX = newMasterBeatFX
             channelCount = channels
         }
         self.device = device
@@ -110,6 +128,9 @@ final class AudioOutput: @unchecked Sendable {
         let old = lock.withLock { () -> [DeckChain] in
             let c = chains
             chains = []
+            colorFX = []
+            deckBeatFX = []
+            masterBeatFX = nil
             return c
         }
         old.forEach { $0.stop() }
@@ -137,6 +158,9 @@ final class AudioOutput: @unchecked Sendable {
 
         let mode = mix.mode
         let length = vDSP_Length(n)
+        var beat = BeatFXParams()
+        fx.snapshot(colorFX: colorParams, beatFX: &beat)
+        let beatTarget = beat.target.rawValue
         cueL.update(repeating: 0, count: n)
         cueR.update(repeating: 0, count: n)
         var anyCue = false
@@ -144,6 +168,21 @@ final class AudioOutput: @unchecked Sendable {
         for (index, chain) in chains.enumerated() {
             guard chain.render(frames) else { continue }
             let L = chain.left, R = chain.right
+
+            // Channel FX: Color FX, then Beat FX when it targets this deck. With the
+            // controller mixer there's no master bus here, so MASTER runs on every deck
+            // with the same settings (same result for these linear effects).
+            if index < colorFX.count, index < 4 {
+                #if DEBUG
+                if index == 0 { vDSP_rmsqv(L, 1, &debugDeckPre, length) }
+                #endif
+                colorFX[index].process(left: L, right: R, frames: n, params: colorParams[index])
+                let onHere = beat.on && (beatTarget == index || (beatTarget == 4 && mode == .controllerMixer))
+                deckBeatFX[index].process(left: L, right: R, frames: n, params: beat, on: onHere)
+                #if DEBUG
+                if index == 0 { vDSP_rmsqv(L, 1, &debugDeckPost, length) }
+                #endif
+            }
             switch mode {
             case .controllerMixer:
                 let pair = index < mix.deckChannels.count ? mix.deckChannels[index] : index * 2
@@ -173,6 +212,12 @@ final class AudioOutput: @unchecked Sendable {
 
         guard mode == .softwareMixer,
               let masterL = channel(mix.masterChannel), let masterR = channel(mix.masterChannel + 1) else { return }
+
+        // Beat FX on the master bus (post-fader, so tails ring out after a fader closes).
+        masterBeatFX?.process(left: masterL, right: masterR, frames: n, params: beat, on: beat.on && beatTarget == 4)
+        #if DEBUG
+        vDSP_rmsqv(masterL, 1, &debugMaster, length)
+        #endif
 
         var masterGain = mix.masterGain
         vDSP_vsmul(masterL, 1, &masterGain, masterL, 1, length)

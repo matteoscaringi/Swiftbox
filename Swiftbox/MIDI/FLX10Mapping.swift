@@ -10,12 +10,19 @@ enum ControlAction: String, Codable, CaseIterable, Sendable {
     case trim, eqHigh, eqMid, eqLow, filter, fader, headphoneCue
     case crossfader, browse, browsePress, browsePlaylists
     case stemToggle
+    case colorFXSelect, colorFXParameter
+    case beatFXOn, beatFXSelect, beatFXBeatDown, beatFXBeatUp, beatFXLevel, beatFXTarget
 
-    var isGlobal: Bool { [.crossfader, .browse, .browsePress, .browsePlaylists].contains(self) }
+    var isGlobal: Bool {
+        [.crossfader, .browse, .browsePress, .browsePlaylists,
+         .colorFXSelect, .colorFXParameter,
+         .beatFXOn, .beatFXSelect, .beatFXBeatDown, .beatFXBeatUp, .beatFXLevel, .beatFXTarget].contains(self)
+    }
 
     /// Absolute knobs and faders that Pioneer sends as 14-bit MSB + LSB (LSB = CC + 0x20).
     var isHighResolution: Bool {
-        [.tempoSlider, .trim, .eqHigh, .eqMid, .eqLow, .filter, .fader, .crossfader].contains(self)
+        [.tempoSlider, .trim, .eqHigh, .eqMid, .eqLow, .filter, .fader, .crossfader,
+         .beatFXLevel, .colorFXParameter].contains(self)
     }
 
     var isRelative: Bool { [.jogScratch, .jogNudge, .jogSearch, .browse, .browsePlaylists].contains(self) }
@@ -54,6 +61,14 @@ enum ControlAction: String, Codable, CaseIterable, Sendable {
         case .browsePress: return "Browse Push"
         case .browsePlaylists: return "Browse (Playlists, Shift)"
         case .stemToggle: return "Stem"
+        case .colorFXSelect: return "Color FX Select"
+        case .colorFXParameter: return "Color FX Parameter"
+        case .beatFXOn: return "Beat FX On / Off"
+        case .beatFXSelect: return "Beat FX Select (next)"
+        case .beatFXBeatDown: return "Beat FX Beat ◀"
+        case .beatFXBeatUp: return "Beat FX Beat ▶"
+        case .beatFXLevel: return "Beat FX Level / Depth"
+        case .beatFXTarget: return "Beat FX Channel"
         }
     }
 }
@@ -69,6 +84,8 @@ struct ControlBinding: Hashable, Codable, Identifiable, Sendable {
         var text = action.title
         if [.hotCue, .hotCueDelete].contains(action) { text += " \(["A", "B", "C", "D", "E", "F", "G", "H"][index % 8])" }
         if action == .stemToggle { text += " \(StemKind(rawValue: index)?.title ?? "")" }
+        if action == .colorFXSelect { text += " \(ColorFXType(rawValue: index)?.title ?? "")" }
+        if action == .beatFXTarget { text += " \(BeatFXTarget(rawValue: index).map { $0 == .master ? "MASTER" : $0.title } ?? "")" }
         if action == .beatLoop { text += " \(FLX10Mapping.beatLoopSizes[index % 8].beatText)" }
         if action == .beatJump { text += " \(FLX10Mapping.beatJumps[index % 8] > 0 ? "+" : "")\(FLX10Mapping.beatJumps[index % 8].beatText)" }
         return text
@@ -168,6 +185,22 @@ enum FLX10Mapping {
         cc(.browse, 0, 6, 0x40)
         note(.browsePress, 0, 6, 0x41)
         cc(.browsePlaylists, 0, 6, 0x64)
+
+        // Beat FX section on MIDI channel 5, following Pioneer's DDJ layout
+        // (unverified on the FLX10: re-learn in Settings › Controller if needed).
+        note(.beatFXOn, 0, 4, 0x47)
+        note(.beatFXBeatDown, 0, 4, 0x4A)
+        note(.beatFXBeatUp, 0, 4, 0x4B)
+        note(.beatFXSelect, 0, 4, 0x63)
+        cc(.beatFXLevel, 0, 4, 0x02)
+        // No known default messages: learn these.
+        for type in ColorFXType.allCases {
+            map[ControlBinding(action: .colorFXSelect, deck: 0, index: type.rawValue)] = MIDIAddress.unassigned(16 + type.rawValue)
+        }
+        for target in BeatFXTarget.allCases {
+            map[ControlBinding(action: .beatFXTarget, deck: 0, index: target.rawValue)] = MIDIAddress.unassigned(22 + target.rawValue)
+        }
+        map[ControlBinding(action: .colorFXParameter, deck: 0, index: 0)] = MIDIAddress.unassigned(27)
         return map
     }
 }

@@ -68,6 +68,8 @@ struct MainToolbar: ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Toggle(isOn: quantize) { Text("Q").font(.system(size: 12, weight: .bold)) }
                 .help("Quantize cues and loops to the beat grid")
+            Toggle(isOn: showFX) { Label("FX", systemImage: "sparkles") }
+                .help("Show the Beat FX and Color FX strip")
             Toggle(isOn: showMixer) { Label("Mixer", systemImage: "slider.vertical.3") }
                 .help("Show the software mixer")
 
@@ -105,6 +107,10 @@ struct MainToolbar: ToolbarContent {
     private var waveformStyle: Binding<WaveformStyle> {
         Binding(get: { app.settings.waveformStyle }, set: { app.settings.waveformStyle = $0 })
     }
+    private var showFX: Binding<Bool> {
+        Binding(get: { app.settings.showFX }, set: { app.settings.showFX = $0 })
+    }
+
     private var showMixer: Binding<Bool> {
         Binding(get: { app.settings.showMixer }, set: { app.settings.showMixer = $0 })
     }

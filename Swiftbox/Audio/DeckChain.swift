@@ -1,6 +1,7 @@
 import AVFoundation
 
-/// One deck's processing chain: voice → key lock (time-pitch) → EQ / filter.
+/// One deck's processing chain: voice → key lock (time-pitch) → EQ.
+/// Color FX and Beat FX run after it, in the output callback.
 ///
 /// Each chain is an AVAudioEngine in real-time manual rendering mode, pulled by the
 /// output callback. This lets Swiftbox route every deck to any output channel pair,
@@ -8,7 +9,7 @@ import AVFoundation
 final class DeckChain: @unchecked Sendable {
     let engine = AVAudioEngine()
     let timePitch = AVAudioUnitTimePitch()
-    let eq = AVAudioUnitEQ(numberOfBands: 5)
+    let eq = AVAudioUnitEQ(numberOfBands: 3)
     private let source: AVAudioSourceNode
     private let buffer: AVAudioPCMBuffer
     private let renderBlock: AVAudioEngineManualRenderingBlock
@@ -45,8 +46,6 @@ final class DeckChain: @unchecked Sendable {
         bands[0].filterType = .lowShelf;  bands[0].frequency = 140;  bands[0].gain = 0; bands[0].bypass = false
         bands[1].filterType = .parametric; bands[1].frequency = 1100; bands[1].bandwidth = 2.2; bands[1].gain = 0; bands[1].bypass = false
         bands[2].filterType = .highShelf; bands[2].frequency = 5200; bands[2].gain = 0; bands[2].bypass = false
-        bands[3].filterType = .resonantHighPass; bands[3].frequency = 20; bands[3].bandwidth = 0.6; bands[3].bypass = true
-        bands[4].filterType = .resonantLowPass; bands[4].frequency = 20_000; bands[4].bandwidth = 0.6; bands[4].bypass = true
 
         engine.prepare()
         try engine.start()
@@ -81,25 +80,6 @@ final class DeckChain: @unchecked Sendable {
         bands[0].gain = low
         bands[1].gain = mid
         bands[2].gain = high
-    }
-
-    /// Colour FX filter: 0 = full low-pass, 0.5 = off, 1 = full high-pass.
-    func setFilter(_ value: Double) {
-        let bands = eq.bands
-        if value < 0.48 {
-            let amount = (0.48 - value) / 0.48
-            bands[4].frequency = Float(20_000 * pow(90.0 / 20_000, amount))
-            bands[4].bypass = false
-            bands[3].bypass = true
-        } else if value > 0.52 {
-            let amount = (value - 0.52) / 0.48
-            bands[3].frequency = Float(20 * pow(9_000.0 / 20, amount))
-            bands[3].bypass = false
-            bands[4].bypass = true
-        } else {
-            bands[3].bypass = true
-            bands[4].bypass = true
-        }
     }
 
     func stop() {

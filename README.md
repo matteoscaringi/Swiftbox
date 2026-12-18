@@ -35,6 +35,15 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
   - Stems are cached in `~/Library/Caches/app.swiftbox.Swiftbox/Stems` (about 30 MB per track, capped at 6 GB). Settings › General has the switch for automatic separation, the compute unit and a Clear button.
   - **It runs on the GPU, not the Neural Engine.** The Neural Engine computes in fp16 internally, and HT-Demucs' normalisation layers don't survive that: stems come out at about 0–8 dB SNR against PyTorch (badly smeared), versus 53–63 dB on the GPU. The Neural Engine choice is still in Settings, marked experimental.
   - With every stem on, playback is bit-identical to the original file. Only drums, bass and vocals are stored; INST is the original minus those three.
+- **Color FX.** SPACE, DUB ECHO, SWEEP, NOISE, CRUSH and FILTER, the six rekordbox Color FX.
+  - Each deck's CFX knob (the FLX10's, or the one in the FX strip) drives the selected effect. The centre is off, and left and right give the two variations.
+  - PARAM sets the secondary parameter: filter resonance, reverb size and so on.
+  - Reverb and echo tails ring out after the knob returns to the centre.
+- **Beat FX.** DELAY, ECHO, PING PONG, SPIRAL, REVERB, FLANGER, PHASER, FILTER, TRANS and ROLL, synced to the master deck's BPM.
+  - Beat length from 1/16 to 16 beats, LEVEL/DEPTH, ON/OFF, and a channel choice of deck 1–4 or MASTER.
+  - LFO and gate effects line up with the master deck's beat grid when switched on.
+  - Delay, echo and reverb tails continue after OFF.
+- The FX strip sits between the waveforms and the decks; toggle it with **FX** in the toolbar. The effects are original DSP written for Swiftbox (state-variable filters, Freeverb, interpolated delay lines) and use about 1 % of one core in the worst case.
 - **Audio.** Real-time engine with variable-speed playback, vinyl-style scratching, jog pitch bend, time-stretch key lock and isolator-style EQ. The colour FX knob is a filter.
 
 ## DDJ-FLX10
@@ -55,14 +64,20 @@ Pioneer's official FLX10 MIDI message list wasn't available while building this,
 
 Overrides are saved. Use **Calibrate…** to measure the jog wheel resolution, so scratching matches the platter.
 
-LED feedback covers play, cue, sync, key lock, headphone cue, loop, the hot cue pads and the stem buttons.
+LED feedback covers play, cue, sync, key lock, headphone cue, loop, the hot cue pads, the stem buttons, Beat FX ON, the Color FX type and the Beat FX channel.
+
+**FX controls.**
+- The CFX knobs use the existing per-deck mapping.
+- Beat FX defaults follow Pioneer's DDJ layout on MIDI channel 5: ON note 0x47, beat ◀ / ▶ notes 0x4A / 0x4B, FX select note 0x63, LEVEL/DEPTH CC 0x02. These are unverified on the FLX10.
+- Color FX select, Color FX parameter and Beat FX channel have no defaults. Assign them with **Learn**.
+- With the controller mixer, Swiftbox applies Color FX to each deck before sending it to the FLX10. If your FLX10 also filters in hardware, turn this off in Settings › General › Effects.
 
 **Stem buttons** have no default MIDI messages, because the FLX10's stem messages aren't known here. Assign them once with **Learn** (Settings › Controller › Stem VOCAL / INST / BASS / DRUMS).
 
 ## Not done yet
 
 - Hot cues and loops set in Swiftbox are **not written back** to rekordbox (read-only by design).
-- Stem FX and per-stem level knobs (stems are on/off only). Beat FX, pad modes beyond hot cue / beat loop / beat jump, sampler, recording, the FLX10 jog displays, histories, and streaming tracks (shown with a cloud icon, not playable).
+- Stem FX and per-stem level knobs (stems are on/off only). A second Beat FX unit, Beat FX parameters beyond beat and level, pad modes beyond hot cue / beat loop / beat jump, sampler, recording, the FLX10 jog displays, histories, and streaming tracks (shown with a cloud icon, not playable).
 
 ## Source map
 
