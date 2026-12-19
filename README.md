@@ -5,7 +5,8 @@ A native macOS DJ app in SwiftUI with Liquid Glass. It uses your **rekordbox lib
 Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or build from source:
 
 1. Run `Tools/fetch_model.sh` once. It downloads the stem model, which is too big for git (needs the GitHub CLI).
-2. Open `Swiftbox.xcodeproj` in Xcode 26 or later and press ⌘R.
+2. Run `git config core.hooksPath .githooks` once, so every commit is checked against the code rules in `CLAUDE.md` (every Xcode build checks them too).
+3. Open `Swiftbox.xcodeproj` in Xcode 26 or later and press ⌘R.
 
 ## What's in it
 
@@ -27,7 +28,7 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
     - SYNC and MASTER, the tempo range, then Q (quantize, per deck) and MT (master tempo)
   - There's no on-screen tempo fader. Tempo comes from the FLX10's fader.
   - Each stacked waveform shows the BPM and a live countdown to the next memory cue, rekordbox-style: -15.4, -15.3, -15.2, -15.1, -14.4 …, where the number after the dot is the beats left in the current bar. It turns orange in the last 4 bars and red in the last one.
-  - The software mixer is optional (toolbar › Mixer). With the FLX10, the hardware mixer handles mixing.
+  - The on-screen mixer is optional (toolbar › Mixer). Swiftbox does the mixing in software either way, following the FLX10's faders, TRIM, EQ and COLOR knobs.
 - Streaming-only tracks (Spotify etc.) are hidden.
 - **Decks.** CDJ-style CUE, play, 8 hot cues, key lock, tempo ranges (±6/10/16 %, WIDE), BPM sync with phase alignment, master deck, auto loops, loop in/out, loop halve/double, beat jump and quantize.
 - **Stems.** Every track is split into vocals, instrumental, bass and drums when it loads. Each deck has VOCAL / INST / BASS / DRUMS buttons to mute and unmute them.
@@ -47,50 +48,65 @@ Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or
   - LFO and gate effects line up with the master deck's beat grid when switched on.
   - Delay, echo and reverb tails continue after OFF.
 - The FX strip sits between the waveforms and the decks; toggle it with **FX** in the toolbar. The effects are original DSP written for Swiftbox (state-variable filters, Freeverb, interpolated delay lines) and use about 1 % of one core in the worst case.
-- **Audio.** Real-time engine with variable-speed playback, vinyl-style scratching, jog pitch bend, time-stretch key lock and isolator-style EQ.
+- **Audio.** Real-time engine with variable-speed playback, vinyl-style scratching, CDJ-style jog pitch bend (by how fast the ring turns), time-stretch key lock and isolator-style EQ.
 
 ## DDJ-FLX10
 
-**Audio routing** (Settings › Audio):
-- **Controller mixer** (picked automatically for an FLX10 with 8 or more outputs). Deck 1 goes to USB outputs 1-2, deck 2 to 3-4, deck 3 to 5-6 and deck 4 to 7-8. Set the FLX10's channel input switches to **USB**. The FLX10's hardware mixer then does EQ, faders, crossfader and headphone cue.
-- **Software mixer.** Swiftbox mixes: master on 1-2, headphones on 3-4.
+**Audio routing.** The FLX10's USB audio has two stereo outputs, MASTER (1-2) and PHONES (3-4), and Swiftbox uses them as rekordbox does:
+- **Mixing:** Swiftbox mixes the decks with the FLX10's channel faders, TRIM, EQ and crossfader, which are MIDI controls. Set the channel INPUT switches to **PC**.
+- **Volumes:** MASTER LEVEL, HEADPHONES MIX and HEADPHONES LEVEL work in the FLX10 itself.
+- **Master:** Swiftbox sends the master at full level.
+- **Headphones:** Swiftbox sends only what's cued (plus the master with MASTER CUE), and the FLX10 blends in the master with HEADPHONES MIX.
+- **Clipping:** a limiter on the master and headphones turns down peaks above −0.3 dBFS instead of clipping them.
+- **Syncing:** when the FLX10 connects, Swiftbox asks it where every knob, fader and switch is (including the crossfader assign and the FX select and CH SELECT knobs), so the mix matches the hardware straight away.
+- **Meters:** the channel level indicators show each channel after EQ and FX, before the fader, as on a DJM.
 
-**MIDI.** The default mapping (`Swiftbox/MIDI/FLX10Mapping.swift`) follows Pioneer's DDJ layout:
+**MIDI.** The default mapping (`Swiftbox/MIDI/FLX10/FLX10Mapping.swift`) follows AlphaTheta's *DDJ-FLX10 List of MIDI message* (E1):
 - deck controls on MIDI channels 1–4
-- pads on channels 8/10/12/14 (shifted pads one channel higher)
-- browse, load, crossfader and CFX knobs on channel 7
+- pads on channels 8/10/12/14 (with SHIFT one channel higher)
+- Beat FX on channel 5, and the mixer, Sound Color FX and FX Part Select on channel 7
+- the jog displays on channel 16
 
-Pioneer's official FLX10 MIDI message list wasn't available while building this, so some numbers may differ from your firmware. If a control does nothing:
+If a control does nothing on your firmware:
 1. Open Settings › Controller.
 2. Turn on the MIDI monitor and move the control.
 3. Click **Learn** next to the action and move the control again.
 
-Overrides are saved. Use **Calibrate…** to measure the jog wheel resolution, so scratching matches the platter.
+Overrides are saved. **Reset** brings back the defaults. Use **Calibrate…** to measure the jog wheel resolution, so scratching matches the platter.
 
-LED feedback covers play, cue, sync, key lock, headphone cue, loop, the hot cue pads, the stem buttons, Beat FX ON, the Color FX type and the Beat FX channel.
+**Controller feedback.**
+- **Pads:** hot cue pads light in their cue's colour (the nearest of the FLX10's pad colours) and empty ones stay dark. Beat loop pads are orange, with the running loop's size in white. Beat jump pads are blue.
+- **Jog displays:** the platter marker, the cue point, BPM, tempo %, time left, key, MASTER, SYNC and MASTER TEMPO. They go blank when Swiftbox quits. Keys show as C, Am, D♭…, because the display's own Camelot labels don't follow the usual wheel.
+- **Jog screen waveforms:** each deck's RGB waveform (rekordbox's own when it has analysed the track) and its artwork, sent over the FLX10's USB screen interface the way DJ apps do, as worked out by the community. While it's connected, BPM, time and key come from there too.
+- **PLAY and CUE** light as on CDJs:
+  - PLAY is lit while playing and blinks while paused.
+  - CUE is lit when paused on the cue point (or while held to preview), blinks fast when pressing it would set a new cue point, and stays lit while the track plays.
+  - Both are dark with no track and at the end of a track.
+  - SHIFT + PLAY returns to the cue point and plays (Stutter). SHIFT + CUE returns to the start of the track.
+- **Other lights:** sync, key lock, headphone cue, loop, ACTIVE PART, Beat FX ON, the Sound Color FX buttons and FX PART SELECT.
 
 **FX controls.**
-- The CFX knobs use the existing per-deck mapping.
-- Beat FX defaults follow Pioneer's DDJ layout on MIDI channel 5: ON note 0x47, beat ◀ / ▶ notes 0x4A / 0x4B, FX select note 0x63, LEVEL/DEPTH CC 0x02. These are unverified on the FLX10.
-- Color FX select, Color FX parameter, Beat FX channel, TAP / AUTO and the 14-position FX select knob have no defaults. Assign them with **Learn**: either each knob position ("Beat FX Select …") or the knob's single CC ("Beat FX Select Knob").
-- With the controller mixer, Swiftbox applies Color FX to each deck before sending it to the FLX10. If your FLX10 also filters in hardware, turn this off in Settings › General › Effects.
+- The FX select knob, CH SELECT (1–4 and MST; MIC and SP aren't used), BEAT ◀ ▶, SHIFT + BEAT ◀ / ▶ (AUTO / TAP), LEVEL/DEPTH, ON/OFF and the six SOUND COLOR FX buttons all work as on the controller. ON/OFF and the Color FX buttons follow the FLX10's own state: pressing the lit Color FX button turns Color FX off in Swiftbox too. Swiftbox reads their positions when the FLX10 connects.
+- The Beat FX screen on the FLX10 is drawn by the controller itself. Its BPM can't be set over MIDI, so it may show a different BPM from Swiftbox. Swiftbox's FX strip shows the tempo the effect really uses.
+- **FX PART SELECT** (VOCAL, DRUMS, INST) picks which parts of stem-separated tracks the Color FX and Beat FX change. The other parts play on untouched. SHIFT + a part selects only that part, and doing it again selects all three. It's also in the FX strip (⌥-click for one part). Tracks without stems get the effects on everything.
 
-**Stem buttons** have no default MIDI messages, because the FLX10's stem messages aren't known here. Assign them once with **Learn** (Settings › Controller › Stem VOCAL / INST / BASS / DRUMS).
+**ACTIVE PART** DRUMS, VOCAL and INST mute and unmute stems. INST covers everything but drums and vocals (bass included), as on the FLX10.
 
 ## Not done yet
 
 - Hot cues and loops set in Swiftbox are **not written back** to rekordbox (read-only by design).
-- Stem FX and per-stem level knobs (stems are on/off only). A second Beat FX unit, Beat FX parameters beyond beat and level, pad modes beyond hot cue / beat loop / beat jump, sampler, recording, the FLX10 jog displays, histories, and streaming tracks (shown with a cloud icon, not playable).
+- Stem FX and per-stem level knobs (stems are on/off only). A second Beat FX unit, Beat FX parameters beyond beat and level, pad modes beyond hot cue / beat loop / beat jump, sampler, recording, histories, and streaming tracks (shown with a cloud icon, not playable).
 
 ## Source map
 
 | Folder | What |
 |---|---|
-| `Library/` | SQLCipher decryptor, SQLite reader, rekordbox schema, smart playlists, ANLZ parser |
+| `Library/` | rekordbox library: `Database/` (SQLCipher decryptor, SQLite reader), `Analysis/` (ANLZ parser), `Models/` (tracks, cues, playlists, smart playlists, keys) |
 | `Waveform/` | Waveform data (rekordbox or computed) and the tile renderer |
-| `Audio/` | Deck voice (playback/scratch/loops), per-deck chain (key lock, EQ, filter), CoreAudio output and routing |
+| `Audio/` | `Engine/` (Core Audio output, mixing, key lock and EQ), `Playback/` (deck voice: playback, scratch, loops), `FX/` (Color FX, Beat FX and their DSP) |
 | `Stems/` | HT-Demucs separator (STFT/iSTFT and overlap-add in Accelerate, network in Core ML), stem cache |
-| `MIDI/` | CoreMIDI, FLX10 mapping and learn, controller logic and LEDs |
-| `Model/` | Deck and app state, settings |
-| `UI/` | SwiftUI views |
-| `Tools/` | `convert_htdemucs.py` (PyTorch → Core ML) and `fetch_model.sh` |
+| `MIDI/` | CoreMIDI; `Controls/` (controller-independent actions and bindings); `FLX10/` (the DDJ-FLX10's mapping, controller logic, lights, jog displays and screens) |
+| `Model/` | `AppState/`, `Deck/`, `Settings/`, and `Debug/` (DEBUG-only tests) |
+| `UI/` | SwiftUI views, a folder per part of the window (`Deck/`, `Mixer/`, `FX/`, `Browser/`, `Settings/`…) |
+| `Support/` | Small shared helpers (lock, time formatting, reading file bytes, system error codes) |
+| `Tools/` | `check_rules.sh` (the code rules in `CLAUDE.md`: formatting, names, doc comments, sizes), `fx_selftest.sh` (offline checks of every effect), `convert_htdemucs.py` (PyTorch → Core ML) and `fetch_model.sh` |

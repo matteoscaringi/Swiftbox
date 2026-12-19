@@ -1,24 +1,6 @@
 import CoreMIDI
 import Foundation
 
-struct MIDIMessage: Hashable, Sendable {
-    var status: UInt8
-    var data1: UInt8
-    var data2: UInt8
-
-    var channel: UInt8 { status & 0x0F }
-    var kind: UInt8 { status & 0xF0 }
-    var isNote: Bool { kind == 0x90 || kind == 0x80 }
-    var isCC: Bool { kind == 0xB0 }
-    /// Note-on with velocity > 0.
-    var isPress: Bool { kind == 0x90 && data2 > 0 }
-
-    var text: String {
-        let type = isNote ? "Note" : isCC ? "CC" : String(format: "0x%02X", kind)
-        return String(format: "%@  ch %d  #0x%02X  val %d", type, Int(channel) + 1, data1, data2)
-    }
-}
-
 /// CoreMIDI input/output. Listens to every MIDI source and sends LED feedback to
 /// controllers whose name contains "FLX10" (or "DDJ").
 final class MIDIManager: @unchecked Sendable {
@@ -34,19 +16,35 @@ final class MIDIManager: @unchecked Sendable {
     /// Called on the main thread with (input names, controller connected).
     var onDevicesChanged: (([String], Bool) -> Void)?
 
-    func start() {
-        MIDIClientCreateWithBlock("Swiftbox" as CFString, &client) { [weak self] notification in
-            if notification.pointee.messageID == .msgSetupChanged {
-                DispatchQueue.main.async { self?.rescan() }
-            }
+    // MARK: - Connecting
+
+    /// Connects to CoreMIDI and to every MIDI source, and keeps doing so as
+    /// devices come and go. Throws when CoreMIDI refuses the client or a port.
+    func start() throws {
+        let clientStatus = MIDIClientCreateWithBlock("Swiftbox" as CFString, &client) {
+            [weak self] notification in
+            guard notification.pointee.messageID == .msgSetupChanged, let manager = self else { return }
+            DispatchQueue.main.async { manager.rescan() }
         }
-        MIDIInputPortCreateWithProtocol(client, "Swiftbox In" as CFString, ._1_0, &inputPort) { [weak self] list, _ in
+        try SystemStatusError.check(clientStatus, "Connecting to CoreMIDI")
+        let inputStatus = MIDIInputPortCreateWithProtocol(
+            client,
+            "Swiftbox In" as CFString,
+            ._1_0,
+            &inputPort,
+        ) {
+            [weak self] list, _ in
             self?.receive(list)
         }
-        MIDIOutputPortCreate(client, "Swiftbox Out" as CFString, &outputPort)
+        try SystemStatusError.check(inputStatus, "Opening the MIDI input")
+        try SystemStatusError.check(
+            MIDIOutputPortCreate(client, "Swiftbox Out" as CFString, &outputPort),
+            "Opening the MIDI output",
+        )
         rescan()
     }
 
+    /// Connects to the sources and destinations there are now.
     func rescan() {
         for source in connectedSources { MIDIPortDisconnectSource(inputPort, source) }
         connectedSources.removeAll()
@@ -73,46 +71,100 @@ final class MIDIManager: @unchecked Sendable {
         onDevicesChanged?(names, controllerFound)
     }
 
+    // MARK: - Sending
+
+    /// Sends a System Exclusive message (F0 … F7) to the controller.
+    func sendSysEx(_ bytes: [UInt8]) {
+        let targets = lock.withLock { destinations }
+        for destination in targets {
+            let data = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes.count)
+            data.initialize(from: bytes, count: bytes.count)
+            let request = UnsafeMutablePointer<MIDISysexSendRequest>.allocate(capacity: 1)
+            request.initialize(
+                to: MIDISysexSendRequest(
+                    destination: destination,
+                    data: UnsafePointer(data),
+                    bytesToSend: UInt32(bytes.count),
+                    complete: false,
+                    reserved: (0, 0, 0),
+                    completionProc: { request in
+                        // CoreMIDI is done: free the bytes (from where they began, as
+                        // CoreMIDI moves `data` along while it sends) and the request.
+                        request.pointee.completionRefCon?.assumingMemoryBound(to: UInt8.self).deallocate()
+                        request.deinitialize(count: 1).deallocate()
+                    },
+                    completionRefCon: UnsafeMutableRawPointer(data),
+                )
+            )
+            if MIDISendSysex(request) != noErr {
+                data.deallocate()
+                request.deinitialize(count: 1).deallocate()
+            }
+        }
+    }
+
+    /// Sends a message to the controller.
     func send(_ message: MIDIMessage) {
         let targets = lock.withLock { destinations }
         guard !targets.isEmpty else { return }
         var list = MIDIEventList()
         let packet = MIDIEventListInit(&list, ._1_0)
-        var word: UInt32 = 0x2000_0000 | UInt32(message.status) << 16 | UInt32(message.data1) << 8 | UInt32(message.data2)
+        var word: UInt32 =
+            0x2000_0000 | UInt32(message.status) << 16 | UInt32(message.data1) << 8 | UInt32(message.data2)
+        // One word always fits in an empty list, so adding it can't fail.
         _ = MIDIEventListAdd(&list, MemoryLayout<MIDIEventList>.size, packet, 0, 1, &word)
+        // A send only fails when the controller has just gone; when it comes back,
+        // AppState calls `resendLEDs()`, which sends every light again.
         for destination in targets { MIDISendEventList(outputPort, destination, &list) }
     }
 
+    // MARK: - Receiving
+
+    /// Splits a CoreMIDI event list into MIDI 1.0 messages and hands each to
+    /// `onMessage`. Called on CoreMIDI's thread.
     private func receive(_ list: UnsafePointer<MIDIEventList>) {
         guard let handler = onMessage else { return }
         for packet in list.unsafeSequence() {
             let count = Int(packet.pointee.wordCount)
-            withUnsafeBytes(of: packet.pointee.words) { raw in
-                let words = raw.bindMemory(to: UInt32.self)
-                var i = 0
-                while i < count && i < words.count {
-                    let word = words[i]
-                    let type = Int(word >> 28)
-                    if type == 0x2 {
-                        handler(MIDIMessage(status: UInt8((word >> 16) & 0xFF),
-                                            data1: UInt8((word >> 8) & 0x7F),
-                                            data2: UInt8(word & 0x7F)))
+            withUnsafeBytes(of: packet.pointee.words) { wordBytes in
+                let words = wordBytes.bindMemory(to: UInt32.self)
+                var wordIndex = 0
+                while wordIndex < count && wordIndex < words.count {
+                    let word = words[wordIndex]
+                    let messageType = Int(word >> 28)
+                    // Type 2: a MIDI 1.0 channel voice message (status, data 1, data 2).
+                    if messageType == 0x2 {
+                        handler(
+                            MIDIMessage(
+                                status: UInt8((word >> 16) & 0xFF),
+                                data1: UInt8((word >> 8) & 0x7F),
+                                data2: UInt8(word & 0x7F),
+                            )
+                        )
                     }
-                    let sizes = [1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4]
-                    i += sizes[type]
+                    wordIndex += Self.universalPacketWords[messageType]
                 }
             }
         }
     }
 
+    /// How many 32-bit words a Universal MIDI Packet of each message type
+    /// (0x0–0xF) takes, from the MIDI 2.0 UMP specification.
+    private static let universalPacketWords = [1, 1, 1, 2, 2, 4, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4]
+
+    // MARK: - Endpoints
+
+    /// Whether a MIDI device's name is the FLX10's.
     static func isController(_ name: String) -> Bool {
-        let n = name.uppercased()
-        return n.contains("FLX10") || n.contains("FLX-10") || n.contains("DDJ")
+        let upperName = name.uppercased()
+        return upperName.contains("FLX10") || upperName.contains("FLX-10") || upperName.contains("DDJ")
     }
 
+    /// The endpoint's display name, or "MIDI" when it has none.
     private static func name(of endpoint: MIDIEndpointRef) -> String {
         var value: Unmanaged<CFString>?
-        guard MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &value) == noErr, let value else { return "MIDI" }
+        guard MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &value) == noErr, let value
+        else { return "MIDI" }
         return value.takeRetainedValue() as String
     }
 }

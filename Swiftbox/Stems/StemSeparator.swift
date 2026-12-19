@@ -1,362 +1,307 @@
 import Accelerate
 import CoreML
-import Foundation
-
-enum StemKind: Int, CaseIterable, Identifiable, Sendable {
-    // Order of HT-Demucs' outputs.
-    case drums = 0, bass, other, vocals
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .drums: return "DRUMS"
-        case .bass: return "BASS"
-        case .other: return "INST"
-        case .vocals: return "VOCAL"
-        }
-    }
-}
-
-enum StemComputeChoice: String, CaseIterable, Codable, Identifiable, Sendable {
-    case gpu = "GPU (recommended)"
-    case neuralEngine = "Neural Engine (experimental, poor quality)"
-    case cpu = "CPU (slow)"
-    var id: String { rawValue }
-
-    var computeUnits: MLComputeUnits {
-        switch self {
-        case .gpu: return .cpuAndGPU
-        case .neuralEngine: return .cpuAndNeuralEngine
-        case .cpu: return .cpuOnly
-        }
-    }
-}
-
-struct StemSeparationError: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
-}
 
 /// Four-stem separation with HT-Demucs running in Core ML.
 ///
-/// The network runs in Core ML; the STFT / iSTFT, normalisation and the
-/// overlap-add over 7.8 s segments are done here with Accelerate, matching
-/// demucs' `apply_model(split=True, overlap=0.25)`.
+/// The network runs in Core ML; the STFT / iSTFT (`StemSeparator+STFT.swift`),
+/// normalisation and the overlap-add over 7.8 s segments are done here with
+/// Accelerate, matching demucs' `apply_model(split=True, overlap=0.25)`.
 final class StemSeparator: @unchecked Sendable {
-    static let sampleRate = 44_100.0
+    // MARK: - The model's sizes
 
-    let segment: Int
-    let frames: Int
-    let nfft = 4096
-    let hop = 1024
-    var bins: Int { nfft / 2 }
+    /// The sample rate the model runs at, in Hz.
+    static let sampleRate = 44_100.0
+    /// The segment length the model takes, in samples (from its metadata;
+    /// 343,980 = 7.8 s at 44.1 kHz).
+    let segmentLength: Int
+    /// STFT frames per segment (from the model's metadata).
+    let framesPerSegment: Int
+    /// The STFT's size, as HT-Demucs uses.
+    let fftSize = 4096
+    /// The STFT's hop, as HT-Demucs uses.
+    let hopLength = 1024
+    /// STFT frequency bins (HT-Demucs drops the Nyquist bin).
+    var binCount: Int { fftSize / 2 }
+
+    // MARK: - Set-up
 
     private let model: MLModel
-    private let window: [Float]
-    private let forward: vDSP_DFT_Setup
-    private let inverse: vDSP_DFT_Setup
-    private let transition: [Float]
+    /// The STFT's Hann window.
+    let window: [Float]
+    let forwardDFT: vDSP_DFT_Setup
+    let inverseDFT: vDSP_DFT_Setup
+    /// Triangular cross-fade weights between overlapping segments.
+    private let segmentWeights: [Float]
 
+    /// The compiled model in the app bundle (`nil` before `Tools/fetch_model.sh` was run).
     static var bundledModelURL: URL? {
         Bundle.main.url(forResource: "HTDemucs", withExtension: "mlmodelc")
     }
 
+    /// Loads the compiled HT-Demucs model to run on `computeUnits`.
     init(modelURL: URL, computeUnits: MLComputeUnits) throws {
         let configuration = MLModelConfiguration()
         configuration.computeUnits = computeUnits
         model = try MLModel(contentsOf: modelURL, configuration: configuration)
 
         let metadata = model.modelDescription.metadata[.creatorDefinedKey] as? [String: String]
-        segment = Int(metadata?["segment_samples"] ?? "") ?? 343_980
-        frames = Int(metadata?["frames"] ?? "") ?? (343_980 + 1023) / 1024
+        segmentLength = Int(metadata?["segment_samples"] ?? "") ?? 343_980
+        framesPerSegment = Int(metadata?["frames"] ?? "") ?? (343_980 + 1023) / 1024
 
         // torch.hann_window(n) is periodic.
-        window = (0..<4096).map { 0.5 - 0.5 * cos(2 * Float.pi * Float($0) / 4096) }
-        guard let f = vDSP_DFT_zop_CreateSetup(nil, 4096, .FORWARD),
-              let i = vDSP_DFT_zop_CreateSetup(nil, 4096, .INVERSE) else {
+        let fftSize = self.fftSize
+        window = (0..<fftSize).map { 0.5 - 0.5 * cos(2 * Float.pi * Float($0) / Float(fftSize)) }
+        guard let forwardDFT = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(fftSize), .FORWARD),
+            let inverseDFT = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(fftSize), .INVERSE)
+        else {
             throw StemSeparationError(message: "Could not set up the FFT.")
         }
-        forward = f
-        inverse = i
+        self.forwardDFT = forwardDFT
+        self.inverseDFT = inverseDFT
 
-        // Triangular cross-fade weights between overlapping segments.
-        let half = segment / 2
-        var weight = (1...half).map { Float($0) }
-        weight += stride(from: segment - half, through: 1, by: -1).map { Float($0) }
-        let peak = weight.max() ?? 1
-        transition = weight.map { $0 / peak }
+        let half = segmentLength / 2
+        var weights = (1...half).map { Float($0) }
+        weights += stride(from: segmentLength - half, through: 1, by: -1).map { Float($0) }
+        let largest = weights.max() ?? 1
+        segmentWeights = weights.map { $0 / largest }
     }
 
     deinit {
-        vDSP_DFT_DestroySetup(forward)
-        vDSP_DFT_DestroySetup(inverse)
+        vDSP_DFT_DestroySetup(forwardDFT)
+        vDSP_DFT_DestroySetup(inverseDFT)
     }
 
-    /// Separates 44.1 kHz stereo audio. Returns stems[source][channel][sample].
-    func separate(left: UnsafePointer<Float>, right: UnsafePointer<Float>, count: Int,
-                  progress: (Double) -> Bool) throws -> [[[Float]]] {
+    // MARK: - Separating a track
+
+    /// Separates 44.1 kHz stereo audio. Returns `stems[stem][channel][sample]`,
+    /// the stems in `StemKind` order. `progress` gets 0…1 and returns `false` to cancel.
+    func separate(
+        left: UnsafePointer<Float>,
+        right: UnsafePointer<Float>,
+        count: Int,
+        progress: (Double) -> Bool,
+    ) throws -> [[[Float]]] {
         guard count > 0 else { throw StemSeparationError(message: "The track is empty.") }
-
-        // Normalise the whole track like demucs.separate does.
-        var mono = [Float](repeating: 0, count: count)
-        vDSP_vadd(left, 1, right, 1, &mono, 1, vDSP_Length(count))
-        var half: Float = 0.5
-        vDSP_vsmul(mono, 1, &half, &mono, 1, vDSP_Length(count))
-        let (trackMean, trackStd) = Self.meanStd(mono)
-        var l = [Float](repeating: 0, count: count)
-        var r = [Float](repeating: 0, count: count)
-        var negMean = -trackMean
-        var invStd = 1 / max(trackStd, 1e-8)
-        vDSP_vsadd(left, 1, &negMean, &l, 1, vDSP_Length(count))
-        vDSP_vsmul(l, 1, &invStd, &l, 1, vDSP_Length(count))
-        vDSP_vsadd(right, 1, &negMean, &r, 1, vDSP_Length(count))
-        vDSP_vsmul(r, 1, &invStd, &r, 1, vDSP_Length(count))
-
-        let sources = StemKind.allCases.count
-        var out = [[[Float]]](repeating: [[Float]](repeating: [Float](repeating: 0, count: count), count: 2), count: sources)
+        let track = Self.normalized(left: left, right: right, count: count)
+        let stemCount = StemKind.allCases.count
+        var stems = [[[Float]]](
+            repeating: [[Float]](repeating: [Float](repeating: 0, count: count), count: 2),
+            count: stemCount,
+        )
         var weightSum = [Float](repeating: 0, count: count)
 
-        let step = Int(0.75 * Double(segment))
-        let offsets = Array(stride(from: 0, to: count, by: step))
-        var chunkL = [Float](repeating: 0, count: segment)
-        var chunkR = [Float](repeating: 0, count: segment)
+        // Segments overlap by a quarter.
+        let step = Int(0.75 * Double(segmentLength))
+        let segmentStarts = Array(stride(from: 0, to: count, by: step))
+        var segmentLeft = [Float](repeating: 0, count: segmentLength)
+        var segmentRight = [Float](repeating: 0, count: segmentLength)
 
-        for (n, offset) in offsets.enumerated() {
-            let length = min(segment, count - offset)
-            let delta = segment - length
-            let start = offset - delta / 2
-            for i in 0..<segment {
-                let j = start + i
-                let inside = j >= 0 && j < count
-                chunkL[i] = inside ? l[j] : 0
-                chunkR[i] = inside ? r[j] : 0
-            }
+        for (segmentNumber, segmentStart) in segmentStarts.enumerated() {
+            // The last segment is shorter: centre it in a whole segment of silence.
+            let usedLength = min(segmentLength, count - segmentStart)
+            let padding = (segmentLength - usedLength) / 2
+            copySegment(of: track.left, from: segmentStart - padding, into: &segmentLeft)
+            copySegment(of: track.right, from: segmentStart - padding, into: &segmentRight)
 
-            let stems = try runSegment(chunkL, chunkR)
-            let trim = delta / 2
-            for s in 0..<sources {
-                for c in 0..<2 {
-                    stems[s][c].withUnsafeBufferPointer { src in
-                        out[s][c].withUnsafeMutableBufferPointer { dst in
-                            transition.withUnsafeBufferPointer { w in
-                                // dst[offset + i] += w[i] * src[trim + i]
-                                vDSP_vma(src.baseAddress! + trim, 1, w.baseAddress!, 1,
-                                         dst.baseAddress! + offset, 1, dst.baseAddress! + offset, 1, vDSP_Length(length))
-                            }
-                        }
-                    }
+            let segmentStems = try separateSegment(left: segmentLeft, right: segmentRight)
+            for stem in 0..<stemCount {
+                for channel in 0..<2 {
+                    addWeighted(
+                        segmentStems[stem][channel],
+                        from: padding,
+                        to: &stems[stem][channel],
+                        at: segmentStart,
+                        count: usedLength,
+                    )
                 }
             }
-            weightSum.withUnsafeMutableBufferPointer { dst in
-                transition.withUnsafeBufferPointer { w in
-                    vDSP_vadd(dst.baseAddress! + offset, 1, w.baseAddress!, 1, dst.baseAddress! + offset, 1, vDSP_Length(length))
-                }
-            }
-            if !progress(Double(n + 1) / Double(offsets.count)) {
+            addSegmentWeights(to: &weightSum, at: segmentStart, count: usedLength)
+            if !progress(Double(segmentNumber + 1) / Double(segmentStarts.count)) {
                 throw CancellationError()
             }
         }
+        Self.finish(&stems, weightSum: weightSum, mean: track.mean, deviation: track.deviation)
+        return stems
+    }
 
-        // Divide by the summed weights and undo the track normalisation.
-        var inverseWeights = [Float](repeating: 0, count: count)
-        var one: Float = 1
-        vDSP_svdiv(&one, weightSum, 1, &inverseWeights, 1, vDSP_Length(count))
-        var std = trackStd
-        var mean = trackMean
-        for s in 0..<sources {
-            for c in 0..<2 {
-                vDSP_vmul(out[s][c], 1, inverseWeights, 1, &out[s][c], 1, vDSP_Length(count))
-                vDSP_vsmsa(out[s][c], 1, &std, &mean, &out[s][c], 1, vDSP_Length(count))
+    /// The track normalised like demucs.separate does it: minus the mono mix's
+    /// mean, divided by its standard deviation (both returned, to undo it).
+    private static func normalized(
+        left: UnsafePointer<Float>,
+        right: UnsafePointer<Float>,
+        count: Int,
+    ) -> (left: [Float], right: [Float], mean: Float, deviation: Float) {
+        let length = vDSP_Length(count)
+        var mono = [Float](repeating: 0, count: count)
+        vDSP_vadd(left, 1, right, 1, &mono, 1, length)
+        var half: Float = 0.5  // (left + right) / 2
+        vDSP_vsmul(mono, 1, &half, &mono, 1, length)
+        let (trackMean, trackDeviation) = meanAndStandardDeviation(of: mono)
+        var normalizedLeft = [Float](repeating: 0, count: count)
+        var normalizedRight = [Float](repeating: 0, count: count)
+        var negativeMean = -trackMean
+        var inverseDeviation = 1 / max(trackDeviation, 1e-8)
+        vDSP_vsadd(left, 1, &negativeMean, &normalizedLeft, 1, length)
+        vDSP_vsmul(normalizedLeft, 1, &inverseDeviation, &normalizedLeft, 1, length)
+        vDSP_vsadd(right, 1, &negativeMean, &normalizedRight, 1, length)
+        vDSP_vsmul(normalizedRight, 1, &inverseDeviation, &normalizedRight, 1, length)
+        return (normalizedLeft, normalizedRight, trackMean, trackDeviation)
+    }
+
+    /// Copies one segment of `track`, starting at `start`, into `segment`;
+    /// silence where the segment reaches past either end of the track.
+    private func copySegment(of track: [Float], from start: Int, into segment: inout [Float]) {
+        for index in 0..<segmentLength {
+            let trackIndex = start + index
+            let isInside = trackIndex >= 0 && trackIndex < track.count
+            segment[index] = isInside ? track[trackIndex] : 0
+        }
+    }
+
+    /// Adds the segment weights to `weightSum` where a segment was added, so the
+    /// overlaps can be divided out at the end.
+    private func addSegmentWeights(to weightSum: inout [Float], at start: Int, count: Int) {
+        weightSum.withUnsafeMutableBufferPointer { sum in
+            segmentWeights.withUnsafeBufferPointer { weights in
+                vDSP_vadd(
+                    sum.baseAddress! + start,
+                    1,
+                    weights.baseAddress!,
+                    1,
+                    sum.baseAddress! + start,
+                    1,
+                    vDSP_Length(count),
+                )
             }
         }
-        return out
+    }
+
+    /// Divides the stems by the summed segment weights and undoes the track's
+    /// normalisation.
+    private static func finish(_ stems: inout [[[Float]]], weightSum: [Float], mean: Float, deviation: Float)
+    {
+        let length = vDSP_Length(weightSum.count)
+        var inverseWeights = [Float](repeating: 0, count: weightSum.count)
+        var one: Float = 1
+        vDSP_svdiv(&one, weightSum, 1, &inverseWeights, 1, length)
+        var deviation = deviation
+        var mean = mean
+        for stem in 0..<stems.count {
+            for channel in 0..<2 {
+                vDSP_vmul(stems[stem][channel], 1, inverseWeights, 1, &stems[stem][channel], 1, length)
+                vDSP_vsmsa(stems[stem][channel], 1, &deviation, &mean, &stems[stem][channel], 1, length)
+            }
+        }
+    }
+
+    /// Adds `count` samples of `segment`, from `sourceStart`, times the segment
+    /// weights, into `track` at `trackStart`.
+    private func addWeighted(
+        _ segment: [Float],
+        from sourceStart: Int,
+        to track: inout [Float],
+        at trackStart: Int,
+        count: Int,
+    ) {
+        segment.withUnsafeBufferPointer { source in
+            track.withUnsafeMutableBufferPointer { destination in
+                segmentWeights.withUnsafeBufferPointer { weights in
+                    // destination[trackStart + i] += weights[i] * source[sourceStart + i]
+                    vDSP_vma(
+                        source.baseAddress! + sourceStart,
+                        1,
+                        weights.baseAddress!,
+                        1,
+                        destination.baseAddress! + trackStart,
+                        1,
+                        destination.baseAddress! + trackStart,
+                        1,
+                        vDSP_Length(count),
+                    )
+                }
+            }
+        }
     }
 
     // MARK: - One segment
 
-    private func runSegment(_ left: [Float], _ right: [Float]) throws -> [[[Float]]] {
-        let L = segment, T = frames, F = bins
-
+    /// Runs the model on one segment. Returns `stems[stem][channel][sample]`.
+    private func separateSegment(left: [Float], right: [Float]) throws -> [[[Float]]] {
         // Time-branch input, normalised.
-        let (meanT, stdT) = Self.meanStd(left + right)
-        let mix = try MLMultiArray(shape: [1, 2, NSNumber(value: L)], dataType: .float32)
-        let mixPtr = mix.dataPointer.assumingMemoryBound(to: Float.self)
-        for i in 0..<L {
-            mixPtr[i] = (left[i] - meanT) / (1e-5 + stdT)
-            mixPtr[L + i] = (right[i] - meanT) / (1e-5 + stdT)
+        let (waveMean, waveDeviation) = Self.meanAndStandardDeviation(of: left + right)
+        let mix = try MLMultiArray(shape: [1, 2, NSNumber(value: segmentLength)], dataType: .float32)
+        let mixValues = mix.dataPointer.assumingMemoryBound(to: Float.self)
+        for index in 0..<segmentLength {
+            mixValues[index] = (left[index] - waveMean) / (1e-5 + waveDeviation)
+            mixValues[segmentLength + index] = (right[index] - waveMean) / (1e-5 + waveDeviation)
         }
 
-        // Frequency-branch input: STFT as real/imag channels, normalised.
-        var specValues = [Float](repeating: 0, count: 4 * F * T)
-        for (c, channel) in [left, right].enumerated() {
-            stft(channel, into: &specValues, realChannel: c * 2)
+        // Frequency-branch input: the STFT as real/imaginary channels, normalised.
+        var spectrum = [Float](repeating: 0, count: 4 * binCount * framesPerSegment)
+        for (channel, samples) in [left, right].enumerated() {
+            stft(samples, into: &spectrum, realChannel: channel * 2)
         }
-        let (meanF, stdF) = Self.meanStd(specValues)
-        let spec = try MLMultiArray(shape: [1, 4, NSNumber(value: F), NSNumber(value: T)], dataType: .float32)
-        let specPtr = spec.dataPointer.assumingMemoryBound(to: Float.self)
-        let scale = 1 / (1e-5 + stdF)
-        for i in 0..<specValues.count { specPtr[i] = (specValues[i] - meanF) * scale }
+        let (spectrumMean, spectrumDeviation) = Self.meanAndStandardDeviation(of: spectrum)
+        let spectrumInput = try MLMultiArray(
+            shape: [1, 4, NSNumber(value: binCount), NSNumber(value: framesPerSegment)],
+            dataType: .float32,
+        )
+        let spectrumValues = spectrumInput.dataPointer.assumingMemoryBound(to: Float.self)
+        let scale = 1 / (1e-5 + spectrumDeviation)
+        for index in 0..<spectrum.count {
+            spectrumValues[index] = (spectrum[index] - spectrumMean) * scale
+        }
 
-        let input = try MLDictionaryFeatureProvider(dictionary: ["mix": mix, "spec": spec])
+        let input = try MLDictionaryFeatureProvider(dictionary: ["mix": mix, "spec": spectrumInput])
         let result = try model.prediction(from: input)
-        guard let specOut = result.featureValue(for: "spec_out")?.multiArrayValue,
-              let waveOut = result.featureValue(for: "wave_out")?.multiArrayValue else {
+        guard let spectrumOutput = result.featureValue(for: "spec_out")?.multiArrayValue,
+            let waveOutput = result.featureValue(for: "wave_out")?.multiArrayValue
+        else {
             throw StemSeparationError(message: "The stem model returned no output.")
         }
-        let specReader = ArrayReader(specOut)
-        let waveReader = ArrayReader(waveOut)
+        let spectrumReader = MultiArrayReader(spectrumOutput)
+        let waveReader = MultiArrayReader(waveOutput)
 
-        var stems = [[[Float]]](repeating: [[Float]](repeating: [], count: 2), count: StemKind.allCases.count)
-        for s in 0..<StemKind.allCases.count {
-            for c in 0..<2 {
-                var wave = istft { f, t in
-                    let re = specReader.value(0, s * 4 + c * 2, f, t) * stdF + meanF
-                    let im = specReader.value(0, s * 4 + c * 2 + 1, f, t) * stdF + meanF
-                    return (re, im)
+        // Each stem is its frequency branch (back through the iSTFT) plus its time branch.
+        var stems = [[[Float]]](
+            repeating: [[Float]](repeating: [], count: 2),
+            count: StemKind.allCases.count,
+        )
+        for stem in 0..<StemKind.allCases.count {
+            for channel in 0..<2 {
+                // spec_out holds real and imaginary parts for each stem and channel.
+                let realIndex = stem * 4 + channel * 2
+                var wave = istft { bin, frame in
+                    let real =
+                        spectrumReader.value(0, realIndex, bin, frame) * spectrumDeviation + spectrumMean
+                    let imaginary =
+                        spectrumReader.value(0, realIndex + 1, bin, frame) * spectrumDeviation + spectrumMean
+                    return (real, imaginary)
                 }
-                let channel = s * 2 + c
-                for i in 0..<L {
-                    wave[i] += waveReader.value(0, channel, i) * stdT + meanT
+                let waveChannel = stem * 2 + channel
+                for index in 0..<segmentLength {
+                    wave[index] += waveReader.value(0, waveChannel, index) * waveDeviation + waveMean
                 }
-                stems[s][c] = wave
+                stems[stem][channel] = wave
             }
         }
         return stems
     }
 
-    // MARK: - STFT (matches demucs' _spec / torch.stft, normalized, centred)
-
-    private func stft(_ x: [Float], into out: inout [Float], realChannel: Int) {
-        let L = segment, N = nfft, F = bins, T = frames
-        // demucs pads 3/2 hop on the left and up to a whole number of hops on the right…
-        let pad = hop / 2 * 3
-        let right = pad + T * hop - L
-        let padded = Self.reflectPad(x, left: pad, right: right)
-        // …then torch.stft(center=True) reflect-pads n_fft/2 on both sides.
-        let centred = Self.reflectPad(padded, left: N / 2, right: N / 2)
-
-        var re = [Float](repeating: 0, count: N), im = [Float](repeating: 0, count: N)
-        var outRe = [Float](repeating: 0, count: N), outIm = [Float](repeating: 0, count: N)
-        let norm = 1 / sqrt(Float(N))
-        let zeros = [Float](repeating: 0, count: N)
-        for t in 0..<T {
-            let start = (t + 2) * hop   // demucs drops the first two frames
-            centred.withUnsafeBufferPointer { src in
-                vDSP_vmul(src.baseAddress! + start, 1, window, 1, &re, 1, vDSP_Length(N))
-            }
-            im = zeros
-            vDSP_DFT_Execute(forward, re, im, &outRe, &outIm)
-            for f in 0..<F {
-                out[((realChannel) * F + f) * T + t] = outRe[f] * norm
-                out[((realChannel + 1) * F + f) * T + t] = outIm[f] * norm
-            }
-        }
-    }
-
-    // MARK: - iSTFT (matches demucs' _ispec / torch.istft)
-
-    private func istft(_ bin: (Int, Int) -> (Float, Float)) -> [Float] {
-        let N = nfft, F = bins, T = frames, L = segment
-        let totalFrames = T + 4                       // demucs pads two empty frames each side
-        let olaLength = N + hop * (totalFrames - 1)
-        var ola = [Float](repeating: 0, count: olaLength)
-        var envelope = [Float](repeating: 0, count: olaLength)
-        var re = [Float](repeating: 0, count: N), im = [Float](repeating: 0, count: N)
-        var outRe = [Float](repeating: 0, count: N), outIm = [Float](repeating: 0, count: N)
-        var windowSquared = [Float](repeating: 0, count: N)
-        vDSP_vsq(window, 1, &windowSquared, 1, vDSP_Length(N))
-        let scale = 1 / sqrt(Float(N))   // normalized=True: × sqrt(N), then the 1/N of the inverse DFT
-
-        for frame in 0..<totalFrames {
-            let offset = frame * hop
-            envelope.withUnsafeMutableBufferPointer { e in
-                vDSP_vadd(e.baseAddress! + offset, 1, windowSquared, 1, e.baseAddress! + offset, 1, vDSP_Length(N))
-            }
-            let t = frame - 2
-            guard t >= 0 && t < T else { continue }
-
-            // Hermitian spectrum; the Nyquist bin was dropped by demucs (zero).
-            for f in 0..<F {
-                let (a, b) = bin(f, t)
-                re[f] = a
-                im[f] = f == 0 ? 0 : b
-            }
-            re[F] = 0; im[F] = 0
-            for f in 1..<F {
-                re[N - f] = re[f]
-                im[N - f] = -im[f]
-            }
-            vDSP_DFT_Execute(inverse, re, im, &outRe, &outIm)
-            var s = scale
-            vDSP_vsmul(outRe, 1, &s, &outRe, 1, vDSP_Length(N))
-            vDSP_vmul(outRe, 1, window, 1, &outRe, 1, vDSP_Length(N))
-            ola.withUnsafeMutableBufferPointer { o in
-                vDSP_vadd(o.baseAddress! + offset, 1, outRe, 1, o.baseAddress! + offset, 1, vDSP_Length(N))
-            }
-        }
-
-        // Window normalisation, centre trim (N/2) and demucs' 3/2-hop trim.
-        let start = N / 2 + hop / 2 * 3
-        var result = [Float](repeating: 0, count: L)
-        for i in 0..<L {
-            let e = envelope[start + i]
-            result[i] = e > 1e-11 ? ola[start + i] / e : 0
-        }
-        return result
-    }
-
     // MARK: - Helpers
 
-    static func meanStd(_ x: [Float]) -> (Float, Float) {
+    /// The mean and standard deviation of `samples` (HT-Demucs normalises its
+    /// input with them).
+    static func meanAndStandardDeviation(of samples: [Float]) -> (mean: Float, deviation: Float) {
+        let length = vDSP_Length(samples.count)
         var mean: Float = 0
-        vDSP_meanv(x, 1, &mean, vDSP_Length(x.count))
-        var centred = [Float](repeating: 0, count: x.count)
-        var negMean = -mean
-        vDSP_vsadd(x, 1, &negMean, &centred, 1, vDSP_Length(x.count))
-        var sumSquares: Float = 0
-        vDSP_svesq(centred, 1, &sumSquares, vDSP_Length(x.count))
+        vDSP_meanv(samples, 1, &mean, length)
+        var centred = [Float](repeating: 0, count: samples.count)
+        var negativeMean = -mean
+        vDSP_vsadd(samples, 1, &negativeMean, &centred, 1, length)
+        var sumOfSquares: Float = 0
+        vDSP_svesq(centred, 1, &sumOfSquares, length)
         // torch.std is unbiased.
-        return (mean, sqrt(sumSquares / Float(max(1, x.count - 1))))
-    }
-
-    static func reflectPad(_ x: [Float], left: Int, right: Int) -> [Float] {
-        let n = x.count
-        var out = [Float](repeating: 0, count: n + left + right)
-        for i in 0..<out.count {
-            var j = i - left
-            if j < 0 { j = -j }
-            if j >= n { j = 2 * (n - 1) - j }
-            out[i] = x[max(0, min(n - 1, j))]
-        }
-        return out
-    }
-}
-
-/// Reads an MLMultiArray (Float32 or Float16, any strides) by index.
-private struct ArrayReader {
-    let array: MLMultiArray
-    let strides: [Int]
-    let isHalf: Bool
-
-    init(_ array: MLMultiArray) {
-        self.array = array
-        strides = array.strides.map(\.intValue)
-        isHalf = array.dataType == .float16
-    }
-
-    @inline(__always) func value(_ a: Int, _ b: Int, _ c: Int, _ d: Int) -> Float {
-        read(a * strides[0] + b * strides[1] + c * strides[2] + d * strides[3])
-    }
-
-    @inline(__always) func value(_ a: Int, _ b: Int, _ c: Int) -> Float {
-        read(a * strides[0] + b * strides[1] + c * strides[2])
-    }
-
-    @inline(__always) private func read(_ index: Int) -> Float {
-        if isHalf {
-            return Float(array.dataPointer.assumingMemoryBound(to: Float16.self)[index])
-        }
-        return array.dataPointer.assumingMemoryBound(to: Float.self)[index]
+        return (mean, sqrt(sumOfSquares / Float(max(1, samples.count - 1))))
     }
 }

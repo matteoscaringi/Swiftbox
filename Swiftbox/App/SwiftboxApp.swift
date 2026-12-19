@@ -1,6 +1,7 @@
 import SwiftUI
 
 @main
+/// The app: the main window, Settings and the menu commands, sharing one `AppState`.
 struct SwiftboxApp: App {
     @State private var app = AppState()
 
@@ -20,8 +21,13 @@ struct SwiftboxApp: App {
                     .keyboardShortcut("r", modifiers: [.command])
             }
             CommandMenu("Decks") {
-                Picker("Waveform", selection: Binding(get: { app.settings.waveformStyle },
-                                                      set: { app.settings.waveformStyle = $0 })) {
+                Picker(
+                    "Waveform",
+                    selection: Binding(
+                        get: { app.settings.waveformStyle },
+                        set: { app.settings.waveformStyle = $0 },
+                    ),
+                ) {
                     ForEach(WaveformStyle.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Button("Toggle RGB / 3-Band") {
@@ -32,9 +38,9 @@ struct SwiftboxApp: App {
                 Button("2 Decks") { app.settings.deckCount = 2 }.keyboardShortcut("2", modifiers: [.command])
                 Button("4 Decks") { app.settings.deckCount = 4 }.keyboardShortcut("4", modifiers: [.command])
                 Divider()
-                Button("Zoom In") { app.settings.zoomSeconds = max(2, app.settings.zoomSeconds / 1.4) }
+                Button("Zoom In") { app.zoomWaveforms(by: 1 / 1.4) }
                     .keyboardShortcut("+", modifiers: [.command])
-                Button("Zoom Out") { app.settings.zoomSeconds = min(40, app.settings.zoomSeconds * 1.4) }
+                Button("Zoom Out") { app.zoomWaveforms(by: 1.4) }
                     .keyboardShortcut("-", modifiers: [.command])
             }
         }

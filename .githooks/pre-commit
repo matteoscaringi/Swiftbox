@@ -1,0 +1,6 @@
+#!/bin/zsh
+# Stops a commit that breaks CLAUDE.md's rules, listing each problem.
+# Git runs it because the repository sets `core.hooksPath` to .githooks
+# (`git config core.hooksPath .githooks`, once per checkout; see CLAUDE.md).
+# It checks the working tree, so fix and stage everything before committing.
+exec "$(git rev-parse --show-toplevel)/Tools/check_rules.sh"

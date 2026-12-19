@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
-swiftc -O -o "$out/fxselftest" Tools/FXSelfTest/main.swift Swiftbox/Audio/FX/*.swift
+# Everything in Audio/FX and its folders (DSP, Types), the lock they use, and the tests.
+find Swiftbox/Audio/FX Tools/FXSelfTest -name '*.swift' -print0 |
+    xargs -0 swiftc -O -o "$out/fxselftest" Swiftbox/Support/UnfairLock.swift
 "$out/fxselftest"
 rm -rf "$out"

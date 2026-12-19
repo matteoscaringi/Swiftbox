@@ -1,141 +1,259 @@
 import CoreGraphics
 import Foundation
 
-enum WaveformStyle: String, CaseIterable, Identifiable, Codable, Sendable {
-    case rgb = "RGB"
-    case threeBand = "3-Band"
-    var id: String { rawValue }
-}
-
-/// Pre-rendered waveform bitmaps. The zoomed view draws these tiles with an offset each
-/// frame, which keeps scrolling smooth at 120 Hz without re-drawing thousands of bars.
-struct WaveformImages: @unchecked Sendable {
-    var tiles: [CGImage]
-    var tileColumns: Int
-    var overview: CGImage?
-    var style: WaveformStyle
-}
-
+/// Draws waveforms into images once per track, so the views only move them.
 enum WaveformRenderer {
+    /// Columns per tile, so no single image gets too wide to draw.
     static let tileColumns = 2048
+    /// The detail tiles' height, in pixels.
     static let detailHeight = 160
+    /// The overview image's width, in pixels: sharp across a wide window.
     static let overviewWidth = 1600
+    /// The overview image's height, in pixels.
     static let overviewHeight = 72
 
-    static func render(_ w: WaveformData, style: WaveformStyle) -> WaveformImages {
+    // MARK: - Rendering
+
+    /// The waveform as image tiles (2048 columns each) for the lanes and one
+    /// overview image, in `style`.
+    static func render(_ waveform: WaveformData, style: WaveformStyle) -> WaveformImages {
         var tiles: [CGImage] = []
         var start = 0
-        while start < w.count {
-            let end = min(w.count, start + tileColumns)
-            if let image = makeImage(width: end - start, height: detailHeight, fill: { pixels, width, height in
-                for x in 0..<width {
-                    paint(column: start + x, of: w, style: style, x: x, width: width, height: height, pixels: pixels)
-                }
-            }) {
+        while start < waveform.count {
+            let end = min(waveform.count, start + tileColumns)
+            if let image = makeImage(
+                width: end - start,
+                height: detailHeight,
+                fill: { pixels, width, height in
+                    for x in 0..<width {
+                        paint(
+                            column: start + x,
+                            of: waveform,
+                            style: style,
+                            x: x,
+                            width: width,
+                            height: height,
+                            pixels: pixels,
+                        )
+                    }
+                },
+            ) {
                 tiles.append(image)
             }
             start = end
         }
-        return WaveformImages(tiles: tiles, tileColumns: tileColumns, overview: overview(w, style: style), style: style)
+        return WaveformImages(
+            tiles: tiles,
+            tileColumns: tileColumns,
+            overview: overview(waveform, style: style),
+            style: style,
+        )
     }
 
     // MARK: - Painting
 
-    private static func paint(column i: Int, of w: WaveformData, style: WaveformStyle,
-                              x: Int, width: Int, height: Int, pixels: UnsafeMutablePointer<UInt32>) {
+    /// Paints one waveform column into image column `x`, in `style`.
+    private static func paint(
+        column index: Int,
+        of waveform: WaveformData,
+        style: WaveformStyle,
+        x: Int,
+        width: Int,
+        height: Int,
+        pixels: UnsafeMutablePointer<UInt32>,
+    ) {
         switch style {
         case .rgb:
-            paintRGB(amp: w.height[i], r: w.red[i], g: w.green[i], b: w.blue[i],
-                     x: x, width: width, height: height, pixels: pixels)
+            paintRGB(
+                amplitude: waveform.height[index],
+                red: waveform.red[index],
+                green: waveform.green[index],
+                blue: waveform.blue[index],
+                x: x,
+                width: width,
+                height: height,
+                pixels: pixels,
+            )
         case .threeBand:
-            paintBands(low: w.low[i], mid: w.mid[i], high: w.high[i],
-                       x: x, width: width, height: height, pixels: pixels)
+            paintBands(
+                low: waveform.low[index],
+                mid: waveform.mid[index],
+                high: waveform.high[index],
+                x: x,
+                width: width,
+                height: height,
+                pixels: pixels,
+            )
         }
     }
 
+    /// One pixel, premultiplied BGRA in a little-endian `UInt32` (as `makeImage` lays them out).
     @inline(__always)
-    private static func pixel(_ r: Float, _ g: Float, _ b: Float, _ a: Float = 1) -> UInt32 {
-        let ai = UInt32(max(0, min(255, a * 255)))
-        let ri = UInt32(max(0, min(255, r * a * 255)))
-        let gi = UInt32(max(0, min(255, g * a * 255)))
-        let bi = UInt32(max(0, min(255, b * a * 255)))
-        return ai << 24 | ri << 16 | gi << 8 | bi
+    private static func pixel(red: Float, green: Float, blue: Float, alpha: Float = 1) -> UInt32 {
+        /// A 0…1 value as a byte.
+        func byte(_ value: Float) -> UInt32 { UInt32(max(0, min(255, value * 255))) }
+        return byte(alpha) << 24 | byte(red * alpha) << 16 | byte(green * alpha) << 8 | byte(blue * alpha)
     }
 
-    private static func paintRGB(amp: Float, r: Float, g: Float, b: Float,
-                                 x: Int, width: Int, height: Int, pixels: UnsafeMutablePointer<UInt32>) {
+    /// One RGB column: `amplitude` (0…1) high, mirrored round the centre, in
+    /// the waveform's colour, a little darker toward its edges.
+    private static func paintRGB(
+        amplitude: Float,
+        red: Float,
+        green: Float,
+        blue: Float,
+        x: Int,
+        width: Int,
+        height: Int,
+        pixels: UnsafeMutablePointer<UInt32>,
+    ) {
         let center = Float(height) / 2
-        let extent = amp * center * 0.96
-        guard extent > 0.3 else { return }
+        let extent = amplitude * center * 0.96
+        guard extent > 0.3 else { return }  // under a third of a pixel: nothing to draw
         // Slightly lift saturation so the colours read like rekordbox on a dark background.
-        let lr = 0.08 + 0.92 * r, lg = 0.08 + 0.92 * g, lb = 0.08 + 0.92 * b
-        let top = max(0, Int(center - extent)), bottom = min(height - 1, Int(center + extent))
+        let liftedRed = 0.08 + 0.92 * red
+        let liftedGreen = 0.08 + 0.92 * green
+        let liftedBlue = 0.08 + 0.92 * blue
+        let top = max(0, Int(center - extent))
+        let bottom = min(height - 1, Int(center + extent))
         for y in top...bottom {
-            let d = abs(Float(y) + 0.5 - center) / max(extent, 1)
-            let shade = 1.0 - 0.35 * d * d
-            pixels[y * width + x] = pixel(lr * shade, lg * shade, lb * shade)
+            let distanceFromCenter = abs(Float(y) + 0.5 - center) / max(extent, 1)
+            let shade = 1.0 - 0.35 * distanceFromCenter * distanceFromCenter
+            pixels[y * width + x] = pixel(
+                red: liftedRed * shade,
+                green: liftedGreen * shade,
+                blue: liftedBlue * shade,
+            )
         }
     }
 
+    /// The 3-band colours (red, green, blue), as rekordbox's 3Band waveform:
+    /// blue lows, orange mids, white highs.
     private static let lowColor: (Float, Float, Float) = (0.12, 0.38, 1.00)
     private static let midColor: (Float, Float, Float) = (1.00, 0.62, 0.16)
     private static let highColor: (Float, Float, Float) = (0.96, 0.96, 1.00)
 
-    private static func paintBands(low: Float, mid: Float, high: Float,
-                                   x: Int, width: Int, height: Int, pixels: UnsafeMutablePointer<UInt32>) {
+    /// One 3-band column: the lows, then the mids and highs drawn over them.
+    private static func paintBands(
+        low: Float,
+        mid: Float,
+        high: Float,
+        x: Int,
+        width: Int,
+        height: Int,
+        pixels: UnsafeMutablePointer<UInt32>,
+    ) {
         let center = Float(height) / 2
-        func fill(_ amp: Float, _ color: (Float, Float, Float), alpha: Float) {
-            let extent = amp * center * 0.96
+        /// Draws one column's band: `amplitude` (0…1) high, in `color`, mirrored round the centre.
+        func fill(_ amplitude: Float, _ color: (Float, Float, Float), alpha: Float) {
+            let extent = amplitude * center * 0.96
             guard extent > 0.3 else { return }
-            let top = max(0, Int(center - extent)), bottom = min(height - 1, Int(center + extent))
-            let p = pixel(color.0, color.1, color.2, alpha)
-            for y in top...bottom { pixels[y * width + x] = p }
+            let top = max(0, Int(center - extent))
+            let bottom = min(height - 1, Int(center + extent))
+            let value = pixel(red: color.0, green: color.1, blue: color.2, alpha: alpha)
+            for y in top...bottom { pixels[y * width + x] = value }
         }
         fill(low, lowColor, alpha: 1)
         fill(mid, midColor, alpha: 1)
         fill(high, highColor, alpha: 1)
     }
 
-    private static func overview(_ w: WaveformData, style: WaveformStyle) -> CGImage? {
-        let width = min(overviewWidth, max(1, w.count))
+    // MARK: - Overview
+
+    /// The whole track in one small image: each pixel column sums up the
+    /// waveform columns under it.
+    private static func overview(_ waveform: WaveformData, style: WaveformStyle) -> CGImage? {
+        let width = min(overviewWidth, max(1, waveform.count))
         let height = overviewHeight
         return makeImage(width: width, height: height) { pixels, width, height in
-            let perPixel = Double(w.count) / Double(width)
+            let columnsPerPixel = Double(waveform.count) / Double(width)
             for x in 0..<width {
-                let a = Int(Double(x) * perPixel)
-                let b = max(a + 1, min(w.count, Int(Double(x + 1) * perPixel)))
+                let first = Int(Double(x) * columnsPerPixel)
+                let end = max(first + 1, min(waveform.count, Int(Double(x + 1) * columnsPerPixel)))
                 switch style {
                 case .rgb:
-                    var amp: Float = 0, r: Float = 0, g: Float = 0, bl: Float = 0, weight: Float = 0
-                    for i in a..<b {
-                        amp = max(amp, w.height[i])
-                        r += w.red[i] * w.height[i]; g += w.green[i] * w.height[i]; bl += w.blue[i] * w.height[i]
-                        weight += w.height[i]
+                    // The tallest column, in the columns' colour weighted by their height.
+                    var amplitude: Float = 0
+                    var red: Float = 0
+                    var green: Float = 0
+                    var blue: Float = 0
+                    var weight: Float = 0
+                    for column in first..<end {
+                        let columnHeight = waveform.height[column]
+                        amplitude = max(amplitude, columnHeight)
+                        red += waveform.red[column] * columnHeight
+                        green += waveform.green[column] * columnHeight
+                        blue += waveform.blue[column] * columnHeight
+                        weight += columnHeight
                     }
-                    if weight > 0 { r /= weight; g /= weight; bl /= weight }
-                    let brightest = max(r, g, bl, 0.001)
-                    paintRGB(amp: amp, r: r / brightest, g: g / brightest, b: bl / brightest,
-                             x: x, width: width, height: height, pixels: pixels)
+                    if weight > 0 {
+                        red /= weight
+                        green /= weight
+                        blue /= weight
+                    }
+                    let brightest = max(red, green, blue, 0.001)
+                    paintRGB(
+                        amplitude: amplitude,
+                        red: red / brightest,
+                        green: green / brightest,
+                        blue: blue / brightest,
+                        x: x,
+                        width: width,
+                        height: height,
+                        pixels: pixels,
+                    )
                 case .threeBand:
-                    var lo: Float = 0, mi: Float = 0, hi: Float = 0
-                    for i in a..<b { lo = max(lo, w.low[i]); mi = max(mi, w.mid[i]); hi = max(hi, w.high[i]) }
-                    paintBands(low: lo, mid: mi, high: hi, x: x, width: width, height: height, pixels: pixels)
+                    var low: Float = 0
+                    var mid: Float = 0
+                    var high: Float = 0
+                    for column in first..<end {
+                        low = max(low, waveform.low[column])
+                        mid = max(mid, waveform.mid[column])
+                        high = max(high, waveform.high[column])
+                    }
+                    paintBands(
+                        low: low,
+                        mid: mid,
+                        high: high,
+                        x: x,
+                        width: width,
+                        height: height,
+                        pixels: pixels,
+                    )
                 }
             }
         }
     }
 
-    private static func makeImage(width: Int, height: Int,
-                                  fill: (UnsafeMutablePointer<UInt32>, Int, Int) -> Void) -> CGImage? {
+    // MARK: - Images
+
+    /// A `width` × `height` image whose pixels `fill` sets (premultiplied
+    /// BGRA, rows top to bottom), in sRGB.
+    private static func makeImage(
+        width: Int,
+        height: Int,
+        fill: (UnsafeMutablePointer<UInt32>, Int, Int) -> Void,
+    ) -> CGImage? {
         guard width > 0, height > 0 else { return nil }
         var pixels = [UInt32](repeating: 0, count: width * height)
         pixels.withUnsafeMutableBufferPointer { fill($0.baseAddress!, width, height) }
         let data = pixels.withUnsafeBufferPointer { Data(buffer: $0) }
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }
-        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                       bitmapInfo: info, provider: provider, decode: nil,
-                       shouldInterpolate: true, intent: .defaultIntent)
+        let info = CGBitmapInfo(
+            rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        )
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: info,
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent,
+        )
     }
 }
