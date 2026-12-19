@@ -5,8 +5,8 @@ struct PlaylistNode: Identifiable, Hashable, Sendable {
     let id: String
     var name: String
     var kind: PlaylistKind
-    /// The playlist's position among its siblings.
-    var seq: Int
+    /// The playlist's position among its siblings (rekordbox's `Seq`).
+    var order: Int
     /// The folder it's in ("root" at the top).
     var parentID: String
     /// A folder's contents; `nil` for a playlist.

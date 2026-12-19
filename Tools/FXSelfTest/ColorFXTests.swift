@@ -108,6 +108,7 @@ private func testNoiseSweep() {
     let rising = zip(high, high.dropFirst()).allSatisfy { $0 < $1 }
     let falling = zip(low, low.dropFirst()).allSatisfy { $0 > $1 }
     check(
+        // One reading per step of the sweep, so neither is empty.
         rising && falling && high.last! > high.first! * 4 && low.first! > low.last! * 4,
         "NOISE sweeps: HI \(high.map { Int($0) }) Hz, LOW \(low.map { Int($0) }) Hz",
     )
@@ -123,8 +124,8 @@ private func noiseBrightness(amount: Float) -> Double {
         right: &right,
     )
     let tail = left[24_000...]
+    guard var previous = tail.first else { return 0 }
     var crossings = 0
-    var previous = tail.first!
     for sample in tail.dropFirst() {
         if (previous <= 0) != (sample <= 0) { crossings += 1 }
         previous = sample

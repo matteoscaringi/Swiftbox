@@ -68,9 +68,14 @@ explain it. When there are two ways to write something, use the plainer one.
 
 **Size and structure (checked)**
 
-- A function, initializer or view `body` is at most **80 lines**. Split a
+- A function, initializer or view `body` is at most **60 lines**. Split a
   longer one into named steps (`drawBeatGrid`, `processEcho`, `performTransport`).
-- A file is at most **500 lines**.
+  A view's `body` names its parts (`deckNumber`, `artwork`, `times`) instead
+  of nesting them.
+- A function or initializer takes at most **6 parameters**. More belong
+  together in a type (`StereoBuffer` for a left and right channel,
+  `BeatFXSample` for what an effect needs, `PixelCanvas` for an image's pixels).
+- A file is at most **400 lines**.
 - A file over **150 lines** groups its members under `// MARK: - Section` comments.
 - **One type per file**, and the file is named after the type.
   - A small `private` helper type used only in that file may stay in it
@@ -102,7 +107,8 @@ explain it. When there are two ways to write something, use the plainer one.
 - The same logic is never written twice. Call one function: for example
   `AppState.toggleSync(_:)` for SYNC from the FLX10 and from the screen,
   `Deck.tempoPercent(matching:)` for matching tempos,
-  `Array.bigEndianUInt32(at:)` for reading file bytes and
+  `Array.bigEndianUInt32(at:)` for reading file bytes,
+  `Array.add(_:count:at:)` for adding samples into part of an array and
   `SystemStatusError.check(_:_:)` for Core Audio, CoreMIDI and IOKit results.
 
 **Errors (checked where marked)**
@@ -113,6 +119,10 @@ explain it. When there are two ways to write something, use the plainer one.
   error can be ignored (checked). `try? await Task.sleep` needs none.
 - A result code from a C API (`OSStatus`, `CCCryptorStatus`, `IOReturn`) is
   checked, or a comment says why it can be ignored.
+- No force unwrap or force cast (`!`) that could crash: unwrap with `guard let`
+  or `if let`, or pass the array itself where a C function takes a pointer.
+  The few left (constant data) have a comment, on their line or the line
+  above, saying why they can't be nil (checked).
 
 **DSP**
 
@@ -244,13 +254,16 @@ Swiftbox/
     Debug/            DEBUG-only: the launch hooks (AppState+DebugHooks) and the
                       test routines (+FXTest, +LightTest, +RoutingTest)
   Audio/
-    Engine/           AudioOutput (render callback, mixing, meters), OutputUnit
-                      (the AUHAL unit), MixState, PeakLimiter, DeckChain (key
-                      lock, EQ), AudioDevice(s)
+    Engine/           AudioOutput (render callback, the decks' mix), OutputBuses
+                      (master and headphones), OutputUnit (the AUHAL unit),
+                      StereoBuffer, MeterPeaks, MixState, PeakLimiter,
+                      DeckChain (key lock, EQ), AudioDevice(s)
     Playback/         DeckVoice (playback, scratch, jog bend, loops; audio
-                      thread), PCMData, StemLevels (a value per stem)
-    FX/               ColorFXProcessor, BeatFXProcessor, RollAndStretch (Beat FX
-                      capture buffer), FXState, ColorFXParameters, BeatFXParameters
+                      thread) and +Samples (its per-sample maths), PCMData,
+                      StemLevels (a value per stem)
+    FX/               ColorFXProcessor, BeatFXProcessor, BeatFXSample,
+                      RollAndStretch (Beat FX capture buffer), FXState,
+                      ColorFXParameters, BeatFXParameters
     FX/DSP/           filter, delay line, reverb, flanger, phaser, pitch
                       shifter, noise, smoother
     FX/Types/         ColorFXType, BeatFXType, BeatFXTarget, FXPart
@@ -272,7 +285,8 @@ Swiftbox/
   Stems/              StemSeparator (HT-Demucs, Core ML) and +STFT, StemService
                       (cache), StemData, StemKind, Resampler, MultiArrayReader…
   Support/            small shared helpers: UnfairLock, TimeFormat,
-                      Double+BeatText, Array+BigEndian, SystemStatusError
+                      Double+BeatText, Array+BigEndian, Array+Samples,
+                      SystemStatusError
   UI/
     Main/             ContentView, Backdrop, MainToolbar and its badges
     Performance/      PerformanceView, WaveformStack, ZoomControl, ScrollWheelCatcher

@@ -14,27 +14,7 @@ enum OutputUnit {
         renderCallback: AURenderCallback,
         context: UnsafeMutableRawPointer,
     ) throws -> (AudioUnit, channels: Int) {
-        var description = AudioComponentDescription(
-            componentType: kAudioUnitType_Output,
-            componentSubType: kAudioUnitSubType_HALOutput,
-            componentManufacturer: kAudioUnitManufacturer_Apple,
-            componentFlags: 0,
-            componentFlagsMask: 0,
-        )
-        // The HAL output unit is part of macOS, so these only fail on a broken system;
-        // -1 stands in for the status Core Audio doesn't give.
-        guard let component = AudioComponentFindNext(nil, &description) else {
-            throw SystemStatusError(operation: "Finding the audio output unit", status: -1)
-        }
-        var newUnit: AudioUnit?
-        try SystemStatusError.check(
-            AudioComponentInstanceNew(component, &newUnit),
-            "Opening the audio output unit",
-        )
-        guard let audioUnit = newUnit else {
-            throw SystemStatusError(operation: "Opening the audio output unit", status: -1)
-        }
-
+        let audioUnit = try newHALUnit()
         var deviceID = device.id
         try setProperty(
             kAudioOutputUnitProperty_CurrentDevice,
@@ -55,17 +35,7 @@ enum OutputUnit {
         )
 
         let channels = max(2, device.outputChannels)
-        var format = AudioStreamBasicDescription(
-            mSampleRate: device.sampleRate,
-            mFormatID: kAudioFormatLinearPCM,
-            mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
-            mBytesPerPacket: 4,  // one 32-bit float per channel buffer
-            mFramesPerPacket: 1,
-            mBytesPerFrame: 4,
-            mChannelsPerFrame: UInt32(channels),
-            mBitsPerChannel: 32,
-            mReserved: 0,
-        )
+        var format = streamFormat(channels: channels, sampleRate: device.sampleRate)
         try setProperty(
             kAudioUnitProperty_StreamFormat,
             of: audioUnit,
@@ -83,6 +53,46 @@ enum OutputUnit {
             "Connecting the audio output",
         )
         return (audioUnit, channels)
+    }
+
+    /// A new instance of Apple's HAL output unit, not yet set up.
+    private static func newHALUnit() throws -> AudioUnit {
+        var description = AudioComponentDescription(
+            componentType: kAudioUnitType_Output,
+            componentSubType: kAudioUnitSubType_HALOutput,
+            componentManufacturer: kAudioUnitManufacturer_Apple,
+            componentFlags: 0,
+            componentFlagsMask: 0,
+        )
+        // The HAL output unit is part of macOS, so these only fail on a broken system;
+        // -1 stands in for the status Core Audio doesn't give.
+        guard let component = AudioComponentFindNext(nil, &description) else {
+            throw SystemStatusError(operation: "Finding the audio output unit", status: -1)
+        }
+        var newUnit: AudioUnit?
+        try SystemStatusError.check(
+            AudioComponentInstanceNew(component, &newUnit),
+            "Opening the audio output unit",
+        )
+        guard let audioUnit = newUnit else {
+            throw SystemStatusError(operation: "Opening the audio output unit", status: -1)
+        }
+        return audioUnit
+    }
+
+    /// The stream the render callback fills: 32-bit floats, one buffer per channel.
+    private static func streamFormat(channels: Int, sampleRate: Double) -> AudioStreamBasicDescription {
+        AudioStreamBasicDescription(
+            mSampleRate: sampleRate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
+            mBytesPerPacket: 4,  // one 32-bit float per channel buffer
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: UInt32(channels),
+            mBitsPerChannel: 32,
+            mReserved: 0,
+        )
     }
 
     /// Sets one of the unit's properties (on element 0). Throws, naming

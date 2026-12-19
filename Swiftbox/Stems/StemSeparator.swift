@@ -106,16 +106,18 @@ final class StemSeparator: @unchecked Sendable {
             let segmentStems = try separateSegment(left: segmentLeft, right: segmentRight)
             for stem in 0..<stemCount {
                 for channel in 0..<2 {
-                    addWeighted(
+                    // Each segment fades in and out, so the overlaps blend.
+                    stems[stem][channel].add(
                         segmentStems[stem][channel],
                         from: padding,
-                        to: &stems[stem][channel],
-                        at: segmentStart,
+                        times: segmentWeights,
                         count: usedLength,
+                        at: segmentStart,
                     )
                 }
             }
-            addSegmentWeights(to: &weightSum, at: segmentStart, count: usedLength)
+            // Summed where segments were added, so the overlaps can be divided out at the end.
+            weightSum.add(segmentWeights, count: usedLength, at: segmentStart)
             if !progress(Double(segmentNumber + 1) / Double(segmentStarts.count)) {
                 throw CancellationError()
             }
@@ -158,24 +160,6 @@ final class StemSeparator: @unchecked Sendable {
         }
     }
 
-    /// Adds the segment weights to `weightSum` where a segment was added, so the
-    /// overlaps can be divided out at the end.
-    private func addSegmentWeights(to weightSum: inout [Float], at start: Int, count: Int) {
-        weightSum.withUnsafeMutableBufferPointer { sum in
-            segmentWeights.withUnsafeBufferPointer { weights in
-                vDSP_vadd(
-                    sum.baseAddress! + start,
-                    1,
-                    weights.baseAddress!,
-                    1,
-                    sum.baseAddress! + start,
-                    1,
-                    vDSP_Length(count),
-                )
-            }
-        }
-    }
-
     /// Divides the stems by the summed segment weights and undoes the track's
     /// normalisation.
     private static func finish(_ stems: inout [[[Float]]], weightSum: [Float], mean: Float, deviation: Float)
@@ -194,65 +178,53 @@ final class StemSeparator: @unchecked Sendable {
         }
     }
 
-    /// Adds `count` samples of `segment`, from `sourceStart`, times the segment
-    /// weights, into `track` at `trackStart`.
-    private func addWeighted(
-        _ segment: [Float],
-        from sourceStart: Int,
-        to track: inout [Float],
-        at trackStart: Int,
-        count: Int,
-    ) {
-        segment.withUnsafeBufferPointer { source in
-            track.withUnsafeMutableBufferPointer { destination in
-                segmentWeights.withUnsafeBufferPointer { weights in
-                    // destination[trackStart + i] += weights[i] * source[sourceStart + i]
-                    vDSP_vma(
-                        source.baseAddress! + sourceStart,
-                        1,
-                        weights.baseAddress!,
-                        1,
-                        destination.baseAddress! + trackStart,
-                        1,
-                        destination.baseAddress! + trackStart,
-                        1,
-                        vDSP_Length(count),
-                    )
-                }
-            }
-        }
-    }
-
     // MARK: - One segment
 
-    /// Runs the model on one segment. Returns `stems[stem][channel][sample]`.
-    private func separateSegment(left: [Float], right: [Float]) throws -> [[[Float]]] {
-        // Time-branch input, normalised.
-        let (waveMean, waveDeviation) = Self.meanAndStandardDeviation(of: left + right)
+    /// The model's time-branch input: both channels, normalised. Returns it with
+    /// the mean and standard deviation it was normalised by.
+    private func waveInput(
+        left: [Float],
+        right: [Float],
+    ) throws -> (input: MLMultiArray, mean: Float, deviation: Float) {
+        let (mean, deviation) = Self.meanAndStandardDeviation(of: left + right)
         let mix = try MLMultiArray(shape: [1, 2, NSNumber(value: segmentLength)], dataType: .float32)
         let mixValues = mix.dataPointer.assumingMemoryBound(to: Float.self)
         for index in 0..<segmentLength {
-            mixValues[index] = (left[index] - waveMean) / (1e-5 + waveDeviation)
-            mixValues[segmentLength + index] = (right[index] - waveMean) / (1e-5 + waveDeviation)
+            mixValues[index] = (left[index] - mean) / (1e-5 + deviation)
+            mixValues[segmentLength + index] = (right[index] - mean) / (1e-5 + deviation)
         }
+        return (mix, mean, deviation)
+    }
 
-        // Frequency-branch input: the STFT as real/imaginary channels, normalised.
+    /// The model's frequency-branch input: the STFT as real/imaginary channels,
+    /// normalised. Returns it with the mean and standard deviation it was
+    /// normalised by.
+    private func spectrumInput(
+        left: [Float],
+        right: [Float],
+    ) throws -> (input: MLMultiArray, mean: Float, deviation: Float) {
         var spectrum = [Float](repeating: 0, count: 4 * binCount * framesPerSegment)
         for (channel, samples) in [left, right].enumerated() {
             stft(samples, into: &spectrum, realChannel: channel * 2)
         }
-        let (spectrumMean, spectrumDeviation) = Self.meanAndStandardDeviation(of: spectrum)
-        let spectrumInput = try MLMultiArray(
+        let (mean, deviation) = Self.meanAndStandardDeviation(of: spectrum)
+        let input = try MLMultiArray(
             shape: [1, 4, NSNumber(value: binCount), NSNumber(value: framesPerSegment)],
             dataType: .float32,
         )
-        let spectrumValues = spectrumInput.dataPointer.assumingMemoryBound(to: Float.self)
-        let scale = 1 / (1e-5 + spectrumDeviation)
+        let values = input.dataPointer.assumingMemoryBound(to: Float.self)
+        let scale = 1 / (1e-5 + deviation)
         for index in 0..<spectrum.count {
-            spectrumValues[index] = (spectrum[index] - spectrumMean) * scale
+            values[index] = (spectrum[index] - mean) * scale
         }
+        return (input, mean, deviation)
+    }
 
-        let input = try MLDictionaryFeatureProvider(dictionary: ["mix": mix, "spec": spectrumInput])
+    /// Runs the model on one segment. Returns `stems[stem][channel][sample]`.
+    private func separateSegment(left: [Float], right: [Float]) throws -> [[[Float]]] {
+        let (mix, waveMean, waveDeviation) = try waveInput(left: left, right: right)
+        let (spectrum, spectrumMean, spectrumDeviation) = try spectrumInput(left: left, right: right)
+        let input = try MLDictionaryFeatureProvider(dictionary: ["mix": mix, "spec": spectrum])
         let result = try model.prediction(from: input)
         guard let spectrumOutput = result.featureValue(for: "spec_out")?.multiArrayValue,
             let waveOutput = result.featureValue(for: "wave_out")?.multiArrayValue

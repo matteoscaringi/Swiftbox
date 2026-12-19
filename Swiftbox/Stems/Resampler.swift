@@ -33,9 +33,7 @@ enum Resampler {
         }
         converter.sampleRateConverterQuality = AVAudioQuality.max.rawValue
         inputBuffer.frameLength = AVAudioFrameCount(input.count)
-        input.withUnsafeBufferPointer { samples in
-            inputChannel.update(from: samples.baseAddress!, count: input.count)
-        }
+        inputChannel.update(from: input, count: input.count)
         // Room for the converter's own latency on top of the new length.
         let capacity = AVAudioFrameCount(Double(input.count) * target / source) + 4096
         guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity),

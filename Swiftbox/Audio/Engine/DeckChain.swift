@@ -35,16 +35,37 @@ final class DeckChain: @unchecked Sendable {
             throw CocoaError(.featureUnsupported)
         }
         let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channelLayout: layout)
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: maximumFrames) else {
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: maximumFrames),
+            let channels = buffer.floatChannelData
+        else {
             throw CocoaError(.featureUnsupported)
         }
         self.buffer = buffer
-        left = buffer.floatChannelData![0]
-        right = buffer.floatChannelData![1]
-        dryLeft = buffer.floatChannelData![2]
-        dryRight = buffer.floatChannelData![3]
+        left = channels[0]
+        right = channels[1]
+        dryLeft = channels[2]
+        dryRight = channels[3]
+        source = Self.makeSource(format: format, voice: voice)
 
-        source = AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList in
+        try engine.enableManualRenderingMode(.realtime, format: format, maximumFrameCount: maximumFrames)
+        engine.attach(source)
+        engine.attach(timePitch)
+        engine.attach(eq)
+        engine.connect(source, to: timePitch, format: format)
+        engine.connect(timePitch, to: eq, format: format)
+        engine.connect(eq, to: engine.mainMixerNode, format: format)
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+        Self.setUpBands(of: eq)
+
+        engine.prepare()
+        try engine.start()
+        renderBlock = engine.manualRenderingBlock
+    }
+
+    /// The node that plays the deck into the chain: `voice` renders straight into
+    /// its four channels (FX bus left and right, dry left and right).
+    private static func makeSource(format: AVAudioFormat, voice: DeckVoice) -> AVAudioSourceNode {
+        AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList in
             let list = UnsafeMutableAudioBufferListPointer(audioBufferList)
             guard list.count >= 4,
                 let left = list[0].mData?.assumingMemoryBound(to: Float.self),
@@ -61,19 +82,12 @@ final class DeckChain: @unchecked Sendable {
             )
             return noErr
         }
+    }
 
-        try engine.enableManualRenderingMode(.realtime, format: format, maximumFrameCount: maximumFrames)
-        engine.attach(source)
-        engine.attach(timePitch)
-        engine.attach(eq)
-        engine.connect(source, to: timePitch, format: format)
-        engine.connect(timePitch, to: eq, format: format)
-        engine.connect(eq, to: engine.mainMixerNode, format: format)
-        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: format)
-
+    /// The three EQ bands: a low shelf at 140 Hz, a mid bell at 1.1 kHz
+    /// (2.2 octaves wide) and a high shelf at 5.2 kHz, all flat to start.
+    private static func setUpBands(of eq: AVAudioUnitEQ) {
         let bands = eq.bands
-        // The three EQ bands: a low shelf at 140 Hz, a mid bell at 1.1 kHz
-        // (2.2 octaves wide) and a high shelf at 5.2 kHz.
         bands[0].filterType = .lowShelf
         bands[0].frequency = 140
         bands[0].gain = 0
@@ -87,10 +101,6 @@ final class DeckChain: @unchecked Sendable {
         bands[2].frequency = 5200
         bands[2].gain = 0
         bands[2].bypass = false
-
-        engine.prepare()
-        try engine.start()
-        renderBlock = engine.manualRenderingBlock
     }
 
     /// Called on the audio thread. Leaves the deck's FX bus in `left` / `right`

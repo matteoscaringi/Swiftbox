@@ -210,30 +210,37 @@ struct JogDisplay: View {
                 lineWidth: 1,
             )
         }
+        drawStrobeDots(in: &context, layout: layout)
+        drawPositionMarker(in: &context, layout: layout)
 
-        // Strobe dots round the edge, turning with the platter.
+        // Centre disc, under the BPM readout.
+        let centerDisc = layout.circle(radius: platterRadius * 0.52)
+        context.fill(centerDisc, with: .color(Color(white: 0.035)))
+        context.stroke(centerDisc, with: .color(.white.opacity(0.10)), lineWidth: 1)
+    }
+
+    /// Strobe dots round the platter's edge, turning with it.
+    private func drawStrobeDots(in context: inout GraphicsContext, layout: Layout) {
         let dotCount = compact ? 24 : 36
-        let dotRadius = platterRadius - (compact ? 5 : 7)
+        let dotRadius = layout.platterRadius - (compact ? 5 : 7)
         let dotSize: CGFloat = compact ? 1.6 : 2.2
         for dot in 0..<dotCount {
             let position = layout.point(layout.rotation + Double(dot) / Double(dotCount), radius: dotRadius)
-            context.fill(
-                Path(
-                    ellipseIn: CGRect(
-                        x: position.x - dotSize / 2,
-                        y: position.y - dotSize / 2,
-                        width: dotSize,
-                        height: dotSize,
-                    )
-                ),
-                with: .color(.white.opacity(0.22)),
+            let bounds = CGRect(
+                x: position.x - dotSize / 2,
+                y: position.y - dotSize / 2,
+                width: dotSize,
+                height: dotSize,
             )
+            context.fill(Path(ellipseIn: bounds), with: .color(.white.opacity(0.22)))
         }
+    }
 
-        // Position marker, in the deck's colour.
+    /// The platter's position marker, in the deck's colour with a soft glow.
+    private func drawPositionMarker(in context: inout GraphicsContext, layout: Layout) {
         var marker = Path()
-        marker.move(to: layout.point(layout.rotation, radius: platterRadius * 0.56))
-        marker.addLine(to: layout.point(layout.rotation, radius: platterRadius - 2))
+        marker.move(to: layout.point(layout.rotation, radius: layout.platterRadius * 0.56))
+        marker.addLine(to: layout.point(layout.rotation, radius: layout.platterRadius - 2))
         context.stroke(
             marker,
             with: .color(deck.accent.opacity(0.35)),
@@ -244,10 +251,5 @@ struct JogDisplay: View {
             with: .color(deck.accent),
             style: StrokeStyle(lineWidth: compact ? 2 : 2.5, lineCap: .round),
         )
-
-        // Centre disc, under the BPM readout.
-        let centerDisc = layout.circle(radius: platterRadius * 0.52)
-        context.fill(centerDisc, with: .color(Color(white: 0.035)))
-        context.stroke(centerDisc, with: .color(.white.opacity(0.10)), lineWidth: 1)
     }
 }

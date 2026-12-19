@@ -82,41 +82,13 @@ struct WaveformData: Sendable {
         frames: Int,
         sampleRate: Double,
     ) -> WaveformData {
-        let samplesPerColumn = max(1, Int(sampleRate / columnsPerSecond))
-        let count = max(1, frames / samplesPerColumn)
-        var low = [Float](repeating: 0, count: count)
-        var mid = [Float](repeating: 0, count: count)
-        var high = [Float](repeating: 0, count: count)
-        var full = [Float](repeating: 0, count: count)
-
-        // Two one-pole low-passes split the mono signal into bands: under 200 Hz
-        // is "low", 200 Hz–2.5 kHz "mid", the rest "high".
-        let lowCoefficient = Float(1 - exp(-2 * Double.pi * 200 / sampleRate))
-        let midCoefficient = Float(1 - exp(-2 * Double.pi * 2500 / sampleRate))
-        var belowLow: Float = 0
-        var belowHigh: Float = 0
-
-        for column in 0..<count {
-            var lowPeak: Float = 0
-            var midPeak: Float = 0
-            var highPeak: Float = 0
-            var fullPeak: Float = 0
-            let start = column * samplesPerColumn
-            for frame in start..<min(frames, start + samplesPerColumn) {
-                let mono = (left[frame] + right[frame]) * 0.5
-                belowLow += lowCoefficient * (mono - belowLow)
-                belowHigh += midCoefficient * (mono - belowHigh)
-                lowPeak = max(lowPeak, abs(belowLow))
-                midPeak = max(midPeak, abs(belowHigh - belowLow))
-                highPeak = max(highPeak, abs(mono - belowHigh))
-                fullPeak = max(fullPeak, abs(mono))
-            }
-            low[column] = lowPeak
-            mid[column] = midPeak
-            high[column] = highPeak
-            full[column] = fullPeak
-        }
-
+        let (low, mid, high, full) = measureBands(
+            left: left,
+            right: right,
+            frames: frames,
+            sampleRate: sampleRate,
+        )
+        let count = low.count
         let bandPeak = max(low.max() ?? 1, mid.max() ?? 1, high.max() ?? 1, 0.0001)
         let fullPeak = max(full.max() ?? 1, 0.0001)
         var waveform = WaveformData(
@@ -136,6 +108,41 @@ struct WaveformData: Sendable {
             waveform.blue[column] = waveform.high[column] / brightest
         }
         return waveform
+    }
+
+    /// Each column's peak in three bands and in the full signal, not yet
+    /// scaled. Two one-pole low-passes split the mono signal into bands: under
+    /// 200 Hz is "low", 200 Hz–2.5 kHz "mid", the rest "high".
+    private static func measureBands(
+        left: UnsafePointer<Float>,
+        right: UnsafePointer<Float>,
+        frames: Int,
+        sampleRate: Double,
+    ) -> (low: [Float], mid: [Float], high: [Float], full: [Float]) {
+        let samplesPerColumn = max(1, Int(sampleRate / columnsPerSecond))
+        let count = max(1, frames / samplesPerColumn)
+        var low = [Float](repeating: 0, count: count)
+        var mid = [Float](repeating: 0, count: count)
+        var high = [Float](repeating: 0, count: count)
+        var full = [Float](repeating: 0, count: count)
+        let lowCoefficient = Float(1 - exp(-2 * Double.pi * 200 / sampleRate))
+        let midCoefficient = Float(1 - exp(-2 * Double.pi * 2500 / sampleRate))
+        var belowLow: Float = 0
+        var belowHigh: Float = 0
+
+        for column in 0..<count {
+            let start = column * samplesPerColumn
+            for frame in start..<min(frames, start + samplesPerColumn) {
+                let mono = (left[frame] + right[frame]) * 0.5
+                belowLow += lowCoefficient * (mono - belowLow)
+                belowHigh += midCoefficient * (mono - belowHigh)
+                low[column] = max(low[column], abs(belowLow))
+                mid[column] = max(mid[column], abs(belowHigh - belowLow))
+                high[column] = max(high[column], abs(mono - belowHigh))
+                full[column] = max(full[column], abs(mono))
+            }
+        }
+        return (low, mid, high, full)
     }
 
     // MARK: - Filling in what rekordbox didn't store

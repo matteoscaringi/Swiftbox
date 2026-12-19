@@ -38,6 +38,7 @@ struct LineChecks {
         checkDebugOnly(code, at: index)
         checkForbidden(code, at: index)
         checkIgnoredErrors(code, at: index)
+        checkForceUnwraps(code, at: index)
         checkConcurrency(code, at: index)
         for character in code {
             if character == "{" { depth += 1 }
@@ -103,9 +104,19 @@ struct LineChecks {
         let pattern =
             #"^(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|fileprivate|public|internal|static|class|final|override|mutating|nonisolated|convenience|required)\s+)*(func\s+([^\s(<]+)|init[?!]?\s*[(<])"#
         let function = match(pattern, trimmed)
-        if let function, !file.hasDocComment(above: index) {
+        if let function {
             let name = function[2].isEmpty ? "init" : function[2]
-            fail(index, "docs", "\(name) has no `///` doc comment")
+            if !file.hasDocComment(above: index) {
+                fail(index, "docs", "\(name) has no `///` doc comment")
+            }
+            let parameters = file.parameterCount(from: index)
+            if parameters > maximumParameters {
+                fail(
+                    index,
+                    "parameters",
+                    "\(name) takes \(parameters) parameters; group them in a type (at most \(maximumParameters))",
+                )
+            }
         }
         guard function != nil || match(#"^(?:private\s+)?var\s+body\s*:"#, trimmed) != nil else { return }
         let length = file.blockLength(from: index)
@@ -210,6 +221,12 @@ struct LineChecks {
             return
         }
         fail(index, "errors", "`try?` needs a comment saying why the error can be ignored")
+    }
+
+    /// Every force unwrap or force cast (`!` after a value) says why it can't fail.
+    private mutating func checkForceUnwraps(_ code: String, at index: Int) {
+        guard match(#"[\w\)\]]!(?!=)"#, code) != nil, !file.hasComment(at: index) else { return }
+        fail(index, "force-unwraps", "`!` needs a comment saying why it can't be nil, or unwrap it safely")
     }
 
     /// In the app, threads and GCD only where real-time code or C callbacks

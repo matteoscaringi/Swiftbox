@@ -133,9 +133,35 @@ enum LibraryLoader {
     /// The playlist tree: folders, playlists (with their tracks, in order) and
     /// intelligent playlists (with the tracks that match them).
     private static func readPlaylists(_ database: SQLiteDatabase, tracks: [Track]) throws -> [PlaylistNode] {
+        let membership = try readPlaylistTracks(database)
         let localIDs = Set(tracks.map(\.id))
+        var nodes: [String: PlaylistNode] = [:]
+        var childrenOf: [String: [String]] = [:]
+        try database.forEachRow(
+            """
+            SELECT ID, Seq, Name, Attribute, ParentID, SmartList FROM djmdPlaylist WHERE \(notDeleted)
+            """
+        ) { row in
+            var node = playlistNode(row)
+            switch node.kind {
+            case .smart:
+                node.smartList = row.string(5).flatMap(SmartList.parse)
+                if let smartList = node.smartList {
+                    node.trackIDs = tracks.filter { smartList.matches($0) }.map(\.id)
+                }
+            case .playlist:
+                node.trackIDs = (membership[node.id] ?? []).filter { localIDs.contains($0) }
+            case .folder:
+                break
+            }
+            nodes[node.id] = node
+            childrenOf[node.parentID, default: []].append(node.id)
+        }
+        return children(of: "root", nodes: nodes, childrenOf: childrenOf)
+    }
 
-        // Which tracks are in which playlist, in order.
+    /// Which tracks are in which playlist, in order: track IDs by playlist ID.
+    private static func readPlaylistTracks(_ database: SQLiteDatabase) throws -> [String: [String]] {
         var membership: [String: [String]] = [:]
         try database.forEachRow(
             """
@@ -144,59 +170,44 @@ enum LibraryLoader {
         ) { row in
             membership[row.text(0), default: []].append(row.text(1))
         }
+        return membership
+    }
 
-        var nodes: [String: PlaylistNode] = [:]
-        var childrenOf: [String: [String]] = [:]
-        try database.forEachRow(
-            """
-            SELECT ID, Seq, Name, Attribute, ParentID, SmartList FROM djmdPlaylist WHERE \(notDeleted)
-            """
-        ) { row in
-            let id = row.text(0)
-            // Attribute: 1 a folder, 4 an intelligent playlist, else a playlist.
-            let kind: PlaylistKind
-            switch row.int(3) {
-            case 1: kind = .folder
-            case 4: kind = .smart
-            default: kind = .playlist
-            }
-            var node = PlaylistNode(
-                id: id,
-                name: row.text(2),
-                kind: kind,
-                seq: row.int(1),
-                parentID: row.text(4),
-                children: nil,
-            )
-            switch kind {
-            case .smart:
-                node.smartList = row.string(5).flatMap(SmartList.parse)
-                if let smartList = node.smartList {
-                    node.trackIDs = tracks.filter { smartList.matches($0) }.map(\.id)
-                }
-            case .playlist:
-                node.trackIDs = (membership[id] ?? []).filter { localIDs.contains($0) }
-            case .folder:
-                break
-            }
-            nodes[id] = node
-            childrenOf[node.parentID, default: []].append(id)
+    /// One row of djmdPlaylist as a node, without its tracks or children.
+    private static func playlistNode(_ row: SQLiteDatabase.Row) -> PlaylistNode {
+        // Attribute: 1 a folder, 4 an intelligent playlist, else a playlist.
+        let kind: PlaylistKind
+        switch row.int(3) {
+        case 1: kind = .folder
+        case 4: kind = .smart
+        default: kind = .playlist
         }
+        return PlaylistNode(
+            id: row.text(0),
+            name: row.text(2),
+            kind: kind,
+            order: row.int(1),
+            parentID: row.text(4),
+            children: nil,
+        )
+    }
 
-        /// The playlist `id` with its children, in rekordbox's order.
-        func build(_ id: String) -> PlaylistNode? {
-            guard var node = nodes[id] else { return nil }
-            if node.kind == .folder {
-                node.children = (childrenOf[id] ?? [])
-                    .compactMap { nodes[$0] }
-                    .sorted { $0.seq < $1.seq }
-                    .compactMap { build($0.id) }
-            }
-            return node
-        }
-        return (childrenOf["root"] ?? [])
+    /// The playlists in folder `parentID`, in rekordbox's order, each folder
+    /// with its own children.
+    private static func children(
+        of parentID: String,
+        nodes: [String: PlaylistNode],
+        childrenOf: [String: [String]],
+    ) -> [PlaylistNode] {
+        (childrenOf[parentID] ?? [])
             .compactMap { nodes[$0] }
-            .sorted { $0.seq < $1.seq }
-            .compactMap { build($0.id) }
+            .sorted { $0.order < $1.order }
+            .map { node in
+                var node = node
+                if node.kind == .folder {
+                    node.children = children(of: node.id, nodes: nodes, childrenOf: childrenOf)
+                }
+                return node
+            }
     }
 }

@@ -24,17 +24,9 @@ enum WaveformRenderer {
             if let image = makeImage(
                 width: end - start,
                 height: detailHeight,
-                fill: { pixels, width, height in
-                    for x in 0..<width {
-                        paint(
-                            column: start + x,
-                            of: waveform,
-                            style: style,
-                            x: x,
-                            width: width,
-                            height: height,
-                            pixels: pixels,
-                        )
+                fill: { canvas in
+                    for x in 0..<canvas.width {
+                        paint(column: start + x, of: waveform, style: style, x: x, on: canvas)
                     }
                 },
             ) {
@@ -58,9 +50,7 @@ enum WaveformRenderer {
         of waveform: WaveformData,
         style: WaveformStyle,
         x: Int,
-        width: Int,
-        height: Int,
-        pixels: UnsafeMutablePointer<UInt32>,
+        on canvas: PixelCanvas,
     ) {
         switch style {
         case .rgb:
@@ -70,9 +60,7 @@ enum WaveformRenderer {
                 green: waveform.green[index],
                 blue: waveform.blue[index],
                 x: x,
-                width: width,
-                height: height,
-                pixels: pixels,
+                on: canvas,
             )
         case .threeBand:
             paintBands(
@@ -80,9 +68,7 @@ enum WaveformRenderer {
                 mid: waveform.mid[index],
                 high: waveform.high[index],
                 x: x,
-                width: width,
-                height: height,
-                pixels: pixels,
+                on: canvas,
             )
         }
     }
@@ -103,10 +89,9 @@ enum WaveformRenderer {
         green: Float,
         blue: Float,
         x: Int,
-        width: Int,
-        height: Int,
-        pixels: UnsafeMutablePointer<UInt32>,
+        on canvas: PixelCanvas,
     ) {
+        let height = canvas.height
         let center = Float(height) / 2
         let extent = amplitude * center * 0.96
         guard extent > 0.3 else { return }  // under a third of a pixel: nothing to draw
@@ -119,7 +104,7 @@ enum WaveformRenderer {
         for y in top...bottom {
             let distanceFromCenter = abs(Float(y) + 0.5 - center) / max(extent, 1)
             let shade = 1.0 - 0.35 * distanceFromCenter * distanceFromCenter
-            pixels[y * width + x] = pixel(
+            canvas[x, y] = pixel(
                 red: liftedRed * shade,
                 green: liftedGreen * shade,
                 blue: liftedBlue * shade,
@@ -139,10 +124,9 @@ enum WaveformRenderer {
         mid: Float,
         high: Float,
         x: Int,
-        width: Int,
-        height: Int,
-        pixels: UnsafeMutablePointer<UInt32>,
+        on canvas: PixelCanvas,
     ) {
+        let height = canvas.height
         let center = Float(height) / 2
         /// Draws one column's band: `amplitude` (0…1) high, in `color`, mirrored round the centre.
         func fill(_ amplitude: Float, _ color: (Float, Float, Float), alpha: Float) {
@@ -151,7 +135,7 @@ enum WaveformRenderer {
             let top = max(0, Int(center - extent))
             let bottom = min(height - 1, Int(center + extent))
             let value = pixel(red: color.0, green: color.1, blue: color.2, alpha: alpha)
-            for y in top...bottom { pixels[y * width + x] = value }
+            for y in top...bottom { canvas[x, y] = value }
         }
         fill(low, lowColor, alpha: 1)
         fill(mid, midColor, alpha: 1)
@@ -164,79 +148,87 @@ enum WaveformRenderer {
     /// waveform columns under it.
     private static func overview(_ waveform: WaveformData, style: WaveformStyle) -> CGImage? {
         let width = min(overviewWidth, max(1, waveform.count))
-        let height = overviewHeight
-        return makeImage(width: width, height: height) { pixels, width, height in
+        return makeImage(width: width, height: overviewHeight) { canvas in
             let columnsPerPixel = Double(waveform.count) / Double(width)
             for x in 0..<width {
                 let first = Int(Double(x) * columnsPerPixel)
                 let end = max(first + 1, min(waveform.count, Int(Double(x + 1) * columnsPerPixel)))
                 switch style {
-                case .rgb:
-                    // The tallest column, in the columns' colour weighted by their height.
-                    var amplitude: Float = 0
-                    var red: Float = 0
-                    var green: Float = 0
-                    var blue: Float = 0
-                    var weight: Float = 0
-                    for column in first..<end {
-                        let columnHeight = waveform.height[column]
-                        amplitude = max(amplitude, columnHeight)
-                        red += waveform.red[column] * columnHeight
-                        green += waveform.green[column] * columnHeight
-                        blue += waveform.blue[column] * columnHeight
-                        weight += columnHeight
-                    }
-                    if weight > 0 {
-                        red /= weight
-                        green /= weight
-                        blue /= weight
-                    }
-                    let brightest = max(red, green, blue, 0.001)
-                    paintRGB(
-                        amplitude: amplitude,
-                        red: red / brightest,
-                        green: green / brightest,
-                        blue: blue / brightest,
-                        x: x,
-                        width: width,
-                        height: height,
-                        pixels: pixels,
-                    )
-                case .threeBand:
-                    var low: Float = 0
-                    var mid: Float = 0
-                    var high: Float = 0
-                    for column in first..<end {
-                        low = max(low, waveform.low[column])
-                        mid = max(mid, waveform.mid[column])
-                        high = max(high, waveform.high[column])
-                    }
-                    paintBands(
-                        low: low,
-                        mid: mid,
-                        high: high,
-                        x: x,
-                        width: width,
-                        height: height,
-                        pixels: pixels,
-                    )
+                case .rgb: paintRGBOverview(of: waveform, columns: first..<end, x: x, on: canvas)
+                case .threeBand: paintBandsOverview(of: waveform, columns: first..<end, x: x, on: canvas)
                 }
             }
         }
     }
 
+    /// One RGB overview column: the tallest of `columns`, in their colour
+    /// weighted by their height, at full brightness.
+    private static func paintRGBOverview(
+        of waveform: WaveformData,
+        columns: Range<Int>,
+        x: Int,
+        on canvas: PixelCanvas,
+    ) {
+        var amplitude: Float = 0
+        var red: Float = 0
+        var green: Float = 0
+        var blue: Float = 0
+        var weight: Float = 0
+        for column in columns {
+            let columnHeight = waveform.height[column]
+            amplitude = max(amplitude, columnHeight)
+            red += waveform.red[column] * columnHeight
+            green += waveform.green[column] * columnHeight
+            blue += waveform.blue[column] * columnHeight
+            weight += columnHeight
+        }
+        if weight > 0 {
+            red /= weight
+            green /= weight
+            blue /= weight
+        }
+        let brightest = max(red, green, blue, 0.001)
+        paintRGB(
+            amplitude: amplitude,
+            red: red / brightest,
+            green: green / brightest,
+            blue: blue / brightest,
+            x: x,
+            on: canvas,
+        )
+    }
+
+    /// One 3-band overview column: each band's highest value in `columns`.
+    private static func paintBandsOverview(
+        of waveform: WaveformData,
+        columns: Range<Int>,
+        x: Int,
+        on canvas: PixelCanvas,
+    ) {
+        var low: Float = 0
+        var mid: Float = 0
+        var high: Float = 0
+        for column in columns {
+            low = max(low, waveform.low[column])
+            mid = max(mid, waveform.mid[column])
+            high = max(high, waveform.high[column])
+        }
+        paintBands(low: low, mid: mid, high: high, x: x, on: canvas)
+    }
+
     // MARK: - Images
 
-    /// A `width` × `height` image whose pixels `fill` sets (premultiplied
-    /// BGRA, rows top to bottom), in sRGB.
+    /// A `width` × `height` image whose pixels `fill` paints, in sRGB.
     private static func makeImage(
         width: Int,
         height: Int,
-        fill: (UnsafeMutablePointer<UInt32>, Int, Int) -> Void,
+        fill: (PixelCanvas) -> Void,
     ) -> CGImage? {
-        guard width > 0, height > 0 else { return nil }
+        guard width > 0, height > 0,
+            let sRGB = CGColorSpace(name: CGColorSpace.sRGB)
+        else { return nil }
         var pixels = [UInt32](repeating: 0, count: width * height)
-        pixels.withUnsafeMutableBufferPointer { fill($0.baseAddress!, width, height) }
+        pixels.withUnsafeMutableBufferPointer { fill(PixelCanvas(pixels: $0, width: width, height: height)) }
         let data = pixels.withUnsafeBufferPointer { Data(buffer: $0) }
         guard let provider = CGDataProvider(data: data as CFData) else { return nil }
         let info = CGBitmapInfo(
@@ -248,12 +240,29 @@ enum WaveformRenderer {
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            space: sRGB,
             bitmapInfo: info,
             provider: provider,
             decode: nil,
             shouldInterpolate: true,
             intent: .defaultIntent,
         )
+    }
+}
+
+/// An image's pixels while they are painted: premultiplied BGRA in
+/// little-endian `UInt32`s, rows top to bottom.
+private struct PixelCanvas {
+    /// The pixels, `width` × `height` of them.
+    let pixels: UnsafeMutableBufferPointer<UInt32>
+    /// Pixels per row.
+    let width: Int
+    /// Rows.
+    let height: Int
+
+    /// The pixel at column `x` of row `y` (0 at the top).
+    subscript(x: Int, y: Int) -> UInt32 {
+        get { pixels[y * width + x] }
+        nonmutating set { pixels[y * width + x] = newValue }
     }
 }

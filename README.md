@@ -130,5 +130,5 @@ Overrides are saved. **Reset** brings back the defaults. Use **Calibrate…** to
 | `MIDI/` | CoreMIDI; `Controls/` (controller-independent actions and bindings); `FLX10/` (the DDJ-FLX10's mapping, controller logic, lights, jog displays and screens) |
 | `Model/` | `AppState/`, `Deck/`, `Settings/`, and `Debug/` (DEBUG-only tests) |
 | `UI/` | SwiftUI views, a folder per part of the window (`Deck/`, `Mixer/`, `FX/`, `Browser/`, `Settings/`…) |
-| `Support/` | Small shared helpers (lock, time formatting, reading file bytes, system error codes) |
+| `Support/` | Small shared helpers (lock, time formatting, reading file bytes, adding samples, system error codes) |
 | `Tools/` | `check_rules.sh` (the code rules in `CLAUDE.md`: formatting, names, doc comments, sizes), `fx_selftest.sh` (offline checks of every effect), `convert_htdemucs.py` (PyTorch → Core ML) and `fetch_model.sh` |

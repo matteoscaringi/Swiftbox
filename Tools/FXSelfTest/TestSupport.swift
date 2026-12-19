@@ -44,8 +44,8 @@ func peak<Samples: Collection<Float>>(_ samples: Samples) -> Float { samples.map
 
 /// The frequency of a tone, in Hz, from how often it crosses zero upwards.
 func frequency(_ samples: ArraySlice<Float>) -> Double {
+    guard var previous = samples.first else { return 0 }
     var crossings = 0
-    var previous = samples.first!
     for sample in samples.dropFirst() {
         if previous <= 0 && sample > 0 { crossings += 1 }
         previous = sample
@@ -64,10 +64,13 @@ func run(
 ) {
     left.withUnsafeMutableBufferPointer { leftBuffer in
         right.withUnsafeMutableBufferPointer { rightBuffer in
+            guard let firstLeft = leftBuffer.baseAddress, let firstRight = rightBuffer.baseAddress else {
+                return
+            }
             var start = 0
             while start < leftBuffer.count {
                 let length = min(blockLength, leftBuffer.count - start)
-                body(leftBuffer.baseAddress! + start, rightBuffer.baseAddress! + start, length, start)
+                body(firstLeft + start, firstRight + start, length, start)
                 start += length
             }
         }

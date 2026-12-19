@@ -228,9 +228,7 @@ final class FLX10Screens: @unchecked Sendable {
                 }
             }
             for report in batch {
-                let status = report.withUnsafeBufferPointer {
-                    IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, $0.baseAddress!, $0.count)
-                }
+                let status = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, report, report.count)
                 if status == kIOReturnSuccess {
                     lock.withLock { failures = 0 }
                 } else {

@@ -14,11 +14,17 @@ struct StereoSVF {
         let highPass: Float
     }
 
-    private var a1: Float = 1
-    private var a2: Float = 0
-    private var a3: Float = 0
-    /// 1 / Q: how much the filter's resonance is damped.
-    private var damping: Float = 1.41
+    /// The coefficients for the cutoff and resonance last set.
+    private struct Coefficients {
+        var a1: Float = 1
+        var a2: Float = 0
+        var a3: Float = 0
+        /// 1 / Q: how much the filter's resonance is damped.
+        var damping: Float = 1.41
+    }
+
+    /// The coefficients in use.
+    private var coefficients = Coefficients()
     /// Each channel's two integrator states (the paper's `ic1eq`, `ic2eq`).
     private var leftState1: Float = 0
     private var leftState2: Float = 0
@@ -29,10 +35,10 @@ struct StereoSVF {
     mutating func set(cutoff: Float, q: Float, sampleRate: Float) {
         let frequency = clamp(cutoff, 10, sampleRate * 0.49)
         let gain = tanf(Float.pi * frequency / sampleRate)
-        damping = 1 / max(q, 0.05)
-        a1 = 1 / (1 + gain * (gain + damping))
-        a2 = gain * a1
-        a3 = gain * a2
+        let damping = 1 / max(q, 0.05)
+        let a1 = 1 / (1 + gain * (gain + damping))
+        let a2 = gain * a1
+        coefficients = Coefficients(a1: a1, a2: a2, a3: gain * a2, damping: damping)
     }
 
     /// Clears the filter's memory.
@@ -47,9 +53,9 @@ struct StereoSVF {
     @inline(__always)
     mutating func tick(_ input: Float, left: Bool) -> Output {
         if left {
-            return Self.step(input, &leftState1, &leftState2, a1, a2, a3, damping)
+            return Self.step(input, &leftState1, &leftState2, coefficients)
         } else {
-            return Self.step(input, &rightState1, &rightState2, a1, a2, a3, damping)
+            return Self.step(input, &rightState1, &rightState2, coefficients)
         }
     }
 
@@ -59,17 +65,15 @@ struct StereoSVF {
         _ input: Float,
         _ state1: inout Float,
         _ state2: inout Float,
-        _ a1: Float,
-        _ a2: Float,
-        _ a3: Float,
-        _ damping: Float,
+        _ coefficients: Coefficients,
     ) -> Output {
         let difference = input - state2
-        let bandPass = a1 * state1 + a2 * difference
-        let lowPass = state2 + a2 * state1 + a3 * difference
+        let bandPass = coefficients.a1 * state1 + coefficients.a2 * difference
+        let lowPass = state2 + coefficients.a2 * state1 + coefficients.a3 * difference
         state1 = 2 * bandPass - state1
         state2 = 2 * lowPass - state2
-        return Output(lowPass: lowPass, bandPass: bandPass, highPass: input - damping * bandPass - lowPass)
+        let highPass = input - coefficients.damping * bandPass - lowPass
+        return Output(lowPass: lowPass, bandPass: bandPass, highPass: highPass)
     }
 
     /// Flushes denormals and recovers from any blow-up.

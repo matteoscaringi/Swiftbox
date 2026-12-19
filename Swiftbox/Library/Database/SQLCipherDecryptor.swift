@@ -46,12 +46,14 @@ enum SQLCipherDecryptor {
 
         try data.withUnsafeBytes { (fileBytes: UnsafeRawBufferPointer) in
             try plain.withUnsafeMutableBytes { (pageBytes: UnsafeMutableRawBufferPointer) in
+                // Neither is empty: the file holds at least one page (checked above).
+                guard let file = fileBytes.baseAddress, let pages = pageBytes.baseAddress else { return }
                 for index in 0..<pageCount {
                     try decryptPage(
-                        fileBytes.baseAddress! + index * pageSize,
+                        file + index * pageSize,
                         pageNumber: index + 1,
                         key: key,
-                        into: pageBytes.baseAddress! + index * pageSize,
+                        into: pages + index * pageSize,
                     )
                 }
             }
@@ -143,7 +145,7 @@ enum SQLCipherDecryptor {
         guard status == kCCSuccess else { throw Failure.crypto(status) }
         if pageNumber == 1 {
             let header = Array("SQLite format 3\0".utf8)
-            header.withUnsafeBytes { destination.copyMemory(from: $0.baseAddress!, byteCount: 16) }
+            destination.copyMemory(from: header, byteCount: header.count)
         }
         memset(destination + (pageSize - reserve), 0, reserve)
     }
@@ -195,12 +197,14 @@ enum SQLCipherDecryptor {
 
         try bytes.withUnsafeBytes { logBytes in
             try plain.withUnsafeMutableBytes { pageBytes in
+                // Empty only when there is no log or no page, and so nothing to apply.
+                guard let log = logBytes.baseAddress, let pages = pageBytes.baseAddress else { return }
                 for (pageNumber, frameOffset) in committed where pageNumber >= 1 && pageNumber <= pageCount {
                     try decryptPage(
-                        logBytes.baseAddress! + frameOffset,
+                        log + frameOffset,
                         pageNumber: pageNumber,
                         key: key,
-                        into: pageBytes.baseAddress! + (pageNumber - 1) * pageSize,
+                        into: pages + (pageNumber - 1) * pageSize,
                     )
                 }
             }

@@ -19,24 +19,7 @@ extension Deck {
         pause()
         let token = UUID()
         loadToken = token
-        self.track = track
-        isLoading = true
-        loadError = nil
-        images = nil
-        waveform = nil
-        artwork = nil
-        analysis = TrackAnalysis()
-        hotCues = Array(repeating: nil, count: 8)
-        memoryCues = []
-        exitLoop()
-        syncEnabled = false
-        voice.setTrack(nil)
-        loadedPCM = nil
-        stemCancel?.cancel()
-        stemCancel = nil
-        stemStatus = .off
-        stemActive = [true, true, true, true]
-        for kind in StemKind.allCases { voice.setStemGain(kind, 1) }
+        clearForLoading(track)
 
         Task.detached(priority: .userInitiated) {
             do {
@@ -72,6 +55,29 @@ extension Deck {
                 }
             }
         }
+    }
+
+    /// Empties the deck for `track`, which is loading: everything about the old
+    /// track goes (its audio, analysis, cues, loop, sync and stems).
+    private func clearForLoading(_ track: Track) {
+        self.track = track
+        isLoading = true
+        loadError = nil
+        images = nil
+        waveform = nil
+        artwork = nil
+        analysis = TrackAnalysis()
+        hotCues = Array(repeating: nil, count: 8)
+        memoryCues = []
+        exitLoop()
+        syncEnabled = false
+        voice.setTrack(nil)
+        loadedPCM = nil
+        stemCancel?.cancel()
+        stemCancel = nil
+        stemStatus = .off
+        stemActive = [true, true, true, true]
+        for kind in StemKind.allCases { voice.setStemGain(kind, 1) }
     }
 
     /// Puts a decoded track on the deck, on the main actor, once loading is done.

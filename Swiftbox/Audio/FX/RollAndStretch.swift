@@ -53,20 +53,18 @@ final class RollAndStretch {
 
     // MARK: - Roll and slip roll
 
-    /// ROLL and SLIP ROLL: records a slice `length` samples long when switched
-    /// on, then loops it until switched off. `onRamp` is ON/OFF, ramped 0…1.
-    /// With `recaptureOnBeatChange` (SLIP ROLL) a new beat length records a new
+    /// ROLL and SLIP ROLL: records a slice the effect's length long when
+    /// switched on, then loops it until switched off. With
+    /// `recaptureOnBeatChange` (SLIP ROLL) a new beat length records a new
     /// slice; otherwise only a longer slice needs one.
     @inline(__always)
-    func roll(
-        _ inputLeft: Float,
-        _ inputRight: Float,
-        onRamp: Float,
-        depth: Float,
-        length: Float,
-        beats: Double,
-        recaptureOnBeatChange: Bool,
-    ) -> (Float, Float) {
+    func roll(_ sample: BeatFXSample, recaptureOnBeatChange: Bool) -> (Float, Float) {
+        let inputLeft = sample.left
+        let inputRight = sample.right
+        let onRamp = sample.onRamp
+        let depth = sample.depth
+        let length = sample.length
+        let beats = sample.beats
         let wanted = clamp(Int(length), 256, captureCapacity)
         switch rollState {
         case .idle:

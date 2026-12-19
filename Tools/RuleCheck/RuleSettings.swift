@@ -4,9 +4,11 @@
 // MARK: - Limits
 
 /// The longest a source file may be, in lines.
-let maximumFileLines = 500
+let maximumFileLines = 400
 /// The longest a function, initializer or view body may be, in lines.
-let maximumFunctionLines = 80
+let maximumFunctionLines = 60
+/// The most parameters a function or initializer may take; more belong in a type.
+let maximumParameters = 6
 /// A file longer than this must group its members with `// MARK: -` sections.
 let markRequiredAbove = 150
 
@@ -27,7 +29,7 @@ let allowedShortNames: Set<String> = [
 let bannedAbbreviations: Set<String> = [
     "addr", "amp", "arr", "attr", "btn", "buf", "calc", "cfg", "cnt", "coef", "ctx", "cur", "curr",
     "desc", "dict", "dst", "dur", "elem", "err", "freq", "hdr", "idx", "img", "len", "lvl", "mgr",
-    "msg", "num", "obj", "param", "params", "pos", "prev", "ptr", "res", "ret", "seg", "src", "str",
+    "msg", "num", "obj", "param", "params", "pos", "prev", "ptr", "res", "ret", "seg", "seq", "src", "str",
     "tmp", "val", "vol",
 ]
 

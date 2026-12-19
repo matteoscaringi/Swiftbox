@@ -70,6 +70,38 @@ struct SourceFile {
         return code.count - start
     }
 
+    /// How many parameters the declaration starting on line `start` (0-based)
+    /// takes: the entries between its first `(` and the matching `)`.
+    func parameterCount(from start: Int) -> Int {
+        var depth = 0
+        var parameters = 0
+        var current = ""
+        var previous: Character = " "
+        for index in start..<code.count {
+            for character in code[index] {
+                defer { previous = character }
+                if character == "(" || character == "[" || character == "<" {
+                    depth += 1
+                    if depth == 1 { continue }
+                }
+                if character == ")" || character == "]" || (character == ">" && previous != "-") {
+                    depth -= 1
+                    if depth == 0 {
+                        return parameters + (current.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : 1)
+                    }
+                }
+                guard depth >= 1 else { continue }
+                if depth == 1 && character == "," {
+                    if !current.trimmingCharacters(in: .whitespaces).isEmpty { parameters += 1 }
+                    current = ""
+                } else {
+                    current.append(character)
+                }
+            }
+        }
+        return parameters
+    }
+
     // MARK: - Comments
 
     /// Whether the declaration on line `index` (0-based) has a `///` doc comment

@@ -68,32 +68,8 @@ final class ColorFXProcessor {
         parameters: ColorFXParameters,
     ) {
         let target = parameters.enabled ? clamp(parameters.amount, -1, 1) : 0
-
-        if parameters.type != type {
-            // New effect: start from the centre and clear old state, so nothing leaks across.
-            type = parameters.type
-            amount.reset(0)
-            filter.reset()
-            wetFilter.reset()
-            musicFilter.reset()
-            reverb.clear()
-            echo.clear()
-            pitch.clear()
-            idleSamples = Int.max / 2
-        }
-
-        // Nothing to do: knob centred, no tail ringing.
-        let active = abs(target) > 0.002 || abs(amount.value) > 0.002
-        if active {
-            idleSamples = 0
-        } else {
-            let tailLength = (type == .space || type == .dubEcho) ? tailSamples : 0
-            if idleSamples > tailLength {
-                amount.reset(0)
-                return
-            }
-            idleSamples += frameCount
-        }
+        if parameters.type != type { switchEffect(to: parameters.type) }
+        guard !isIdle(target: target, frameCount: frameCount) else { return }
 
         // DUB ECHO repeats every ¾ beat.
         let samplesPerBeat = 60 / max(parameters.bpm, 40) * sampleRate
@@ -102,18 +78,12 @@ final class ColorFXProcessor {
         var chunkStart = 0
         while chunkStart < frameCount {
             let chunkLength = min(16, frameCount - chunkStart)
-            // Coefficients for this chunk from the smoothed knob.
-            let knob = amount.next(target)
-            for _ in 1..<chunkLength { _ = amount.next(target) }
-            let parameterValue = parameter.next(parameters.parameter)
-            if knob < -0.01 {
-                turnedLeft = true
-            } else if knob > 0.01 {
-                turnedLeft = false
-            }
-            let setting = Setting(turnedLeft: turnedLeft, depth: abs(knob), parameter: parameterValue)
+            let setting = nextSetting(
+                target: target,
+                parameter: parameters.parameter,
+                chunkLength: chunkLength,
+            )
             configure(for: setting)
-
             for frame in chunkStart..<(chunkStart + chunkLength) {
                 let (outputLeft, outputRight) = processSample(
                     left[frame],
@@ -129,6 +99,51 @@ final class ColorFXProcessor {
         filter.sanitize()
         wetFilter.sanitize()
         musicFilter.sanitize()
+    }
+
+    /// A new effect: starts from the centre and clears the old one's state, so
+    /// nothing leaks across.
+    private func switchEffect(to newType: ColorFXType) {
+        type = newType
+        amount.reset(0)
+        filter.reset()
+        wetFilter.reset()
+        musicFilter.reset()
+        reverb.clear()
+        echo.clear()
+        pitch.clear()
+        idleSamples = Int.max / 2
+    }
+
+    /// Whether there is nothing to do: the knob centred and no tail still
+    /// ringing (SPACE and DUB ECHO ring for a while). Counts the idle time.
+    private func isIdle(target: Float, frameCount: Int) -> Bool {
+        let active = abs(target) > 0.002 || abs(amount.value) > 0.002
+        if active {
+            idleSamples = 0
+            return false
+        }
+        let tailLength = (type == .space || type == .dubEcho) ? tailSamples : 0
+        if idleSamples > tailLength {
+            amount.reset(0)
+            return true
+        }
+        idleSamples += frameCount
+        return false
+    }
+
+    /// Moves the smoothed knobs on by one chunk and returns where they are.
+    private func nextSetting(target: Float, parameter targetParameter: Float, chunkLength: Int) -> Setting {
+        let knob = amount.next(target)
+        for _ in 1..<chunkLength { _ = amount.next(target) }
+        let parameterValue = parameter.next(targetParameter)
+        // A dead zone, so a knob resting near the centre doesn't flip the side.
+        if knob < -0.01 {
+            turnedLeft = true
+        } else if knob > 0.01 {
+            turnedLeft = false
+        }
+        return Setting(turnedLeft: turnedLeft, depth: abs(knob), parameter: parameterValue)
     }
 
     // MARK: - Per-chunk coefficients

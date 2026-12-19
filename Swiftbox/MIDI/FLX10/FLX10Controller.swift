@@ -134,62 +134,68 @@ final class FLX10Controller: @unchecked Sendable {
             return
         }
 
-        var binding = lock.withLock { lookup[address] }
-        var value = Double(message.data2) / 127  // 7-bit: 0…127 → 0…1
-
+        let ownBinding = lock.withLock { lookup[address] }
+        let refined = ownBinding == nil ? highResolutionControl(refinedBy: message) : nil
         let syncing = DispatchTime.now().uptimeNanoseconds < lock.withLock({ positionSyncUntil })
-        if syncing {
-            // A 14-bit LSB belongs to the knob or fader before it.
-            var position = binding?.action.isPosition == true
-            if binding == nil, message.isCC, message.data1 >= 0x20, message.data1 < 0x40 {
-                let msbAddress = MIDIAddress(
-                    kind: .cc,
-                    channel: message.channel,
-                    number: message.data1 - 0x20,
-                )
-                position = lock.withLock { lookup[msbAddress] }?.action.isHighResolution == true
-            }
-            if !position {
-                DispatchQueue.main.async { self.onMonitor?(message, nil) }
-                return
-            }
+        if syncing && ownBinding?.action.isPosition != true && refined == nil {
+            // While syncing positions, only knobs, faders and switches count.
+            monitor(message, nil)
+            return
+        }
+        if message.isNote, ownBinding?.action.echoesLight == true, isEchoOfLight(message, at: address) {
+            monitor(message, nil)
+            return
         }
 
-        if message.isNote, binding?.action.echoesLight == true {
-            let now = DispatchTime.now().uptimeNanoseconds
-            let isEcho = lock.withLock { () -> Bool in
-                guard let sent = echoes[address], sent.value == message.data2,
-                    now &- sent.time < Self.echoWindow
-                else { return false }
-                echoes[address] = nil
-                return true
-            }
-            if isEcho {
-                DispatchQueue.main.async { self.onMonitor?(message, nil) }
-                return
-            }
-        }
-
-        // 14-bit LSB (CC n + 0x20) refines the matching MSB control.
-        if binding == nil, message.isCC, message.data1 >= 0x20, message.data1 < 0x40 {
-            let msbAddress = MIDIAddress(kind: .cc, channel: message.channel, number: message.data1 - 0x20)
-            if let msbBinding = lock.withLock({ lookup[msbAddress] }), msbBinding.action.isHighResolution {
-                let msbValue = lock.withLock { msbValues[msbAddress] } ?? 0
-                binding = msbBinding
-                value = Double(Int(msbValue) << 7 | Int(message.data2)) / 16383  // 14-bit: 0…16383 → 0…1
-            }
-        } else if binding?.action.isHighResolution == true {
+        var binding = ownBinding
+        var value = Double(message.data2) / 127  // 7-bit: 0…127 → 0…1
+        if let refined {
+            let msbValue = lock.withLock { msbValues[refined.msbAddress] } ?? 0
+            binding = refined.binding
+            value = Double(Int(msbValue) << 7 | Int(message.data2)) / 16383  // 14-bit: 0…16383 → 0…1
+        } else if ownBinding?.action.isHighResolution == true {
             lock.withLock { msbValues[address] = message.data2 }
         }
 
         // Hand fixed copies to the main thread, not the variables above.
         let resolved = binding
         let resolvedValue = value
-        DispatchQueue.main.async { self.onMonitor?(message, resolved) }
+        monitor(message, resolved)
         guard let resolved else { return }
 
         if handleJog(resolved, message) { return }
         DispatchQueue.main.async { self.onAction?(resolved, resolvedValue, message) }
+    }
+
+    /// For a CC that is a 14-bit LSB (CC n + 0x20, so 0x20–0x3F): the
+    /// high-resolution knob or fader it refines, and that control's MSB address.
+    private func highResolutionControl(
+        refinedBy message: MIDIMessage
+    ) -> (binding: ControlBinding, msbAddress: MIDIAddress)? {
+        guard message.isCC, message.data1 >= 0x20, message.data1 < 0x40 else { return nil }
+        let msbAddress = MIDIAddress(kind: .cc, channel: message.channel, number: message.data1 - 0x20)
+        guard let binding = lock.withLock({ lookup[msbAddress] }), binding.action.isHighResolution else {
+            return nil
+        }
+        return (binding, msbAddress)
+    }
+
+    /// Whether a note is the FLX10 echoing a light Swiftbox just set (within
+    /// `echoWindow`), not a press. An echo is only matched once.
+    private func isEchoOfLight(_ message: MIDIMessage, at address: MIDIAddress) -> Bool {
+        let now = DispatchTime.now().uptimeNanoseconds
+        return lock.withLock {
+            guard let sent = echoes[address], sent.value == message.data2,
+                now &- sent.time < Self.echoWindow
+            else { return false }
+            echoes[address] = nil
+            return true
+        }
+    }
+
+    /// Shows a message in Settings' MIDI monitor, with the control it was bound to.
+    private func monitor(_ message: MIDIMessage, _ binding: ControlBinding?) {
+        DispatchQueue.main.async { self.onMonitor?(message, binding) }
     }
 
     /// Turns a jog message into scratch, pitch bend or calibration ticks.

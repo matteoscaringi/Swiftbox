@@ -22,9 +22,7 @@ extension StemSeparator {
         let zeros = [Float](repeating: 0, count: fftSize)
         for frame in 0..<framesPerSegment {
             let start = (frame + 2) * hopLength  // demucs drops the first two frames
-            centred.withUnsafeBufferPointer { source in
-                vDSP_vmul(source.baseAddress! + start, 1, window, 1, &real, 1, vDSP_Length(fftSize))
-            }
+            vDSP.multiply(centred[start..<(start + fftSize)], window, result: &real)
             imaginary = zeros
             vDSP_DFT_Execute(forwardDFT, real, imaginary, &outputReal, &outputImaginary)
             for bin in 0..<binCount {
@@ -54,46 +52,15 @@ extension StemSeparator {
 
         for paddedFrame in 0..<totalFrames {
             let offset = paddedFrame * hopLength
-            windowSum.withUnsafeMutableBufferPointer { sum in
-                vDSP_vadd(
-                    sum.baseAddress! + offset,
-                    1,
-                    windowSquared,
-                    1,
-                    sum.baseAddress! + offset,
-                    1,
-                    vDSP_Length(fftSize),
-                )
-            }
+            windowSum.add(windowSquared, count: fftSize, at: offset)
             let frame = paddedFrame - 2
             guard frame >= 0 && frame < framesPerSegment else { continue }
 
-            // Hermitian spectrum; the Nyquist bin was dropped by demucs (zero).
-            for bin in 0..<binCount {
-                let (realPart, imaginaryPart) = spectrumValue(bin, frame)
-                real[bin] = realPart
-                imaginary[bin] = bin == 0 ? 0 : imaginaryPart
-            }
-            real[binCount] = 0
-            imaginary[binCount] = 0
-            for bin in 1..<binCount {
-                real[fftSize - bin] = real[bin]
-                imaginary[fftSize - bin] = -imaginary[bin]
-            }
+            fullSpectrum(frame: frame, of: spectrumValue, real: &real, imaginary: &imaginary)
             vDSP_DFT_Execute(inverseDFT, real, imaginary, &outputReal, &outputImaginary)
             vDSP_vsmul(outputReal, 1, &scale, &outputReal, 1, vDSP_Length(fftSize))
             vDSP_vmul(outputReal, 1, window, 1, &outputReal, 1, vDSP_Length(fftSize))
-            overlapAdded.withUnsafeMutableBufferPointer { output in
-                vDSP_vadd(
-                    output.baseAddress! + offset,
-                    1,
-                    outputReal,
-                    1,
-                    output.baseAddress! + offset,
-                    1,
-                    vDSP_Length(fftSize),
-                )
-            }
+            overlapAdded.add(outputReal, count: fftSize, at: offset)
         }
 
         // Window normalisation, centre trim (N/2) and demucs' 3/2-hop trim.
@@ -104,6 +71,28 @@ extension StemSeparator {
             result[index] = windowTotal > 1e-11 ? overlapAdded[start + index] / windowTotal : 0
         }
         return result
+    }
+
+    /// Fills `real` and `imaginary` with the whole spectrum of one frame, for
+    /// the inverse DFT: the bins `spectrumValue` gives, mirrored (a real
+    /// signal's spectrum is Hermitian). The Nyquist bin, which demucs drops, is 0.
+    private func fullSpectrum(
+        frame: Int,
+        of spectrumValue: (Int, Int) -> (Float, Float),
+        real: inout [Float],
+        imaginary: inout [Float],
+    ) {
+        for bin in 0..<binCount {
+            let (realPart, imaginaryPart) = spectrumValue(bin, frame)
+            real[bin] = realPart
+            imaginary[bin] = bin == 0 ? 0 : imaginaryPart
+        }
+        real[binCount] = 0
+        imaginary[binCount] = 0
+        for bin in 1..<binCount {
+            real[fftSize - bin] = real[bin]
+            imaginary[fftSize - bin] = -imaginary[bin]
+        }
     }
 
     /// `samples` padded at both ends with its own mirror image, as PyTorch's
