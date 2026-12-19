@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// BPM the Beat FX runs at. Click TAP in time to set it; AUTO returns to the master deck.
+/// BPM the Beat FX runs at: the CH SELECT channel's tempo. Click TAP in time to set it; AUTO follows the channel again.
 struct TempoBox: View {
     @Environment(AppState.self) private var app
 

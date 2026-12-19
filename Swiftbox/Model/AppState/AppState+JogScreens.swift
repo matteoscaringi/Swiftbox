@@ -6,17 +6,7 @@ extension AppState {
     /// artwork when they change, and sends its time, BPM, tempo and key.
     func updateJogScreen(_ deck: Deck) {
         guard deck.id < 4, screens.isConnected else { return }
-        let rate = max(0.05, deck.tempoRate)  // never divide by a stopped tempo (−100 %)
-        var state = FLX10Screens.DeckState()
-        state.loaded = deck.isLoaded && deck.waveform != nil
-        state.playing = deck.isPlaying
-        state.played = deck.currentTime / rate
-        state.length = deck.duration / rate
-        state.bpm = deck.currentBPM
-        state.tempoPercent = deck.tempoPercent
-        state.keyByte = FLX10Screens.keyByte(deck.track?.key ?? "")
-        state.entriesPerWallSecond = WaveformData.columnsPerSecond * rate
-
+        let state = Self.jogScreenState(of: deck)
         guard state.loaded, let waveform = deck.waveform else {
             if screenLoads[deck.id] != nil {
                 screenLoads[deck.id] = nil
@@ -36,5 +26,21 @@ extension AppState {
         } else {
             screens.setState(state, deck: deck.id)
         }
+    }
+
+    /// What `deck`'s jog screen shows now. Its BPM is `Deck.displayedBPM`, the
+    /// number the Mac's screens show too.
+    static func jogScreenState(of deck: Deck) -> FLX10Screens.DeckState {
+        let rate = max(0.05, deck.tempoRate)  // never divide by a stopped tempo (−100 %)
+        var state = FLX10Screens.DeckState()
+        state.loaded = deck.isLoaded && deck.waveform != nil
+        state.playing = deck.isPlaying
+        state.played = deck.currentTime / rate
+        state.length = deck.duration / rate
+        state.bpm = deck.displayedBPM
+        state.tempoPercent = deck.tempoPercent
+        state.keyByte = FLX10Screens.keyByte(deck.track?.key ?? "")
+        state.entriesPerWallSecond = WaveformData.columnsPerSecond * rate
+        return state
     }
 }

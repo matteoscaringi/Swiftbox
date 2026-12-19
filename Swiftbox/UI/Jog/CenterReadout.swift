@@ -8,7 +8,7 @@ struct CenterReadout: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { _ in
             VStack(spacing: compact ? 0 : 1) {
-                Text(deck.isLoaded ? String(format: "%.1f", deck.currentBPM) : "---.-")
+                Text(deck.isLoaded ? deck.bpmText : "---.-")
                     .font(
                         .system(size: compact ? 14 : 20, weight: .semibold, design: .rounded)
                             .monospacedDigit()

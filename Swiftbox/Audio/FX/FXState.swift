@@ -16,6 +16,13 @@ final class FXState: @unchecked Sendable {
         lock.withLock { update(&beatFX) }
     }
 
+    #if DEBUG
+        /// The Beat FX values the audio thread gets next (DEBUG tests).
+        func debugBeatFX() -> BeatFXParameters {
+            lock.withLock { beatFX }
+        }
+    #endif
+
     /// Audio thread: copies the current values (short critical section, no allocation).
     @inline(__always) func snapshot(
         colorFX destination: UnsafeMutablePointer<ColorFXParameters>,

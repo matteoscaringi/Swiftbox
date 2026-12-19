@@ -56,10 +56,7 @@ extension FLX10Screens {
         // Only two bits of the milliseconds' high byte are kept here (0–999 needs ten).
         report[8] &= 0x03
         putTime(&report, at: 9, state.length)
-        // BPM: whole beats, then sixteenths in the high nibble.
-        let bpm = max(0, min(255.9, state.bpm))
-        report[13] = UInt8(Int(bpm))
-        report[14] = UInt8((Int((bpm - floor(bpm)) * 16) & 0x0F) << 4)
+        (report[13], report[14]) = bpmBytes(state.bpm)
         // Tempo in hundredths of a percent, signed little-endian 16-bit.
         let tempo = UInt16(bitPattern: Int16(max(-32768, min(32767, (state.tempoPercent * 100).rounded()))))
         report[15] = 0x01
@@ -67,14 +64,14 @@ extension FLX10Screens {
         report[17] = UInt8(tempo >> 8)
         report[19] = 0x07
         report[20] = 0x0E
-        // Two counters that follow the time played (the screen redraws on them).
-        // 1024 ticks a second; the scale factors are from the captures.
-        let millisecondsPlayed = state.played * 1000
-        let ticks =
-            floor(millisecondsPlayed / 1000) * 1024
-            + floor(millisecondsPlayed.truncatingRemainder(dividingBy: 1000) * 1024 / 1000)
-        report[21] = UInt8(Int(ticks * 1991 / 1024) & 0xFF)
-        report[22] = deck < 2 ? UInt8(Int(ticks / 123.2) % 15) : 0
+        // The platter's angle in tenths of a degree (0–3599), low byte then high
+        // byte: the screen scrolls the waveform by it, not by the time played.
+        // Measured on this FLX10: with both bytes 0 the waveform stood still, and
+        // it scrolled smoothly once both came from one angle. A turn of 3840 (15 ×
+        // 256) skipped at the top of each turn; 3600 is a turn in tenths of a degree.
+        let angle = Int(FLX10JogDisplay.platterFraction(state.played) * 3600) % 3600
+        report[21] = UInt8(angle & 0xFF)
+        report[22] = UInt8(angle >> 8)
         report[25] = 0x80
         report[29] = state.keyByte
         report[30] = 0x0D
@@ -82,6 +79,17 @@ extension FLX10Screens {
         report[32] = 0xAD
         report[33] = 0x05
         return report
+    }
+
+    /// The state report's BPM bytes (13 and 14): the whole BPM, then the
+    /// fraction in sixteenths in the high nibble of the next byte, rounded to the
+    /// nearest sixteenth (a fraction that rounds to 16/16 carries into the whole
+    /// BPM). The screen reads sixteenths and rounds them to a tenth (measured on
+    /// the FLX10), so every tenth comes back as itself. The BPM is limited to
+    /// 0–255 by its one byte. A BPM of 0 sends 0 0, which leaves the field blank.
+    static func bpmBytes(_ bpm: Double) -> (whole: UInt8, fraction: UInt8) {
+        let sixteenths = Int((max(0, min(255, bpm)) * 16).rounded())
+        return (UInt8(sixteenths / 16), UInt8((sixteenths % 16) << 4))
     }
 
     /// How many waveform entries fit in one xx36 report.

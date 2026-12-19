@@ -6,8 +6,19 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXContainerItemProxy section */
+		5B000000000000000000001A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5B000000000000000000000A /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 5B0000000000000000000006;
+			remoteInfo = Swiftbox;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		5B0000000000000000000001 /* Swiftbox.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Swiftbox.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5B0000000000000000000011 /* SwiftboxTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SwiftboxTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -16,10 +27,22 @@
 			path = Swiftbox;
 			sourceTree = "<group>";
 		};
+		5B0000000000000000000012 /* SwiftboxTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = SwiftboxTests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		5B0000000000000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		5B0000000000000000000013 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -33,6 +56,7 @@
 			isa = PBXGroup;
 			children = (
 				5B0000000000000000000002 /* Swiftbox */,
+				5B0000000000000000000012 /* SwiftboxTests */,
 				5B0000000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -41,6 +65,7 @@
 			isa = PBXGroup;
 			children = (
 				5B0000000000000000000001 /* Swiftbox.app */,
+				5B0000000000000000000011 /* SwiftboxTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -71,6 +96,28 @@
 			productReference = 5B0000000000000000000001 /* Swiftbox.app */;
 			productType = "com.apple.product-type.application";
 		};
+		5B0000000000000000000016 /* SwiftboxTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5B0000000000000000000017 /* Build configuration list for PBXNativeTarget "SwiftboxTests" */;
+			buildPhases = (
+				5B0000000000000000000014 /* Sources */,
+				5B0000000000000000000013 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5B000000000000000000001B /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				5B0000000000000000000012 /* SwiftboxTests */,
+			);
+			name = SwiftboxTests;
+			packageProductDependencies = (
+			);
+			productName = SwiftboxTests;
+			productReference = 5B0000000000000000000011 /* SwiftboxTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -83,6 +130,10 @@
 				TargetAttributes = {
 					5B0000000000000000000006 = {
 						CreatedOnToolsVersion = 27.3;
+					};
+					5B0000000000000000000016 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = 5B0000000000000000000006;
 					};
 				};
 			};
@@ -101,6 +152,7 @@
 			projectRoot = "";
 			targets = (
 				5B0000000000000000000006 /* Swiftbox */,
+				5B0000000000000000000016 /* SwiftboxTests */,
 			);
 		};
 /* End PBXProject section */
@@ -146,13 +198,29 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5B0000000000000000000014 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5B000000000000000000001B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 5B0000000000000000000006 /* Swiftbox */;
+			targetProxy = 5B000000000000000000001A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		5B000000000000000000000C /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				COPY_PHASE_STRIP = NO;
@@ -172,6 +240,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
 				CLANG_ENABLE_OBJC_ARC = YES;
 				COPY_PHASE_STRIP = NO;
@@ -236,6 +305,36 @@
 			};
 			name = Release;
 		};
+		5B0000000000000000000018 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = app.swiftbox.SwiftboxTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Swiftbox.app/Contents/MacOS/Swiftbox";
+			};
+			name = Debug;
+		};
+		5B0000000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = app.swiftbox.SwiftboxTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Swiftbox.app/Contents/MacOS/Swiftbox";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -253,6 +352,15 @@
 			buildConfigurations = (
 				5B000000000000000000000C /* Debug */,
 				5B000000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5B0000000000000000000017 /* Build configuration list for PBXNativeTarget "SwiftboxTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5B0000000000000000000018 /* Debug */,
+				5B0000000000000000000019 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

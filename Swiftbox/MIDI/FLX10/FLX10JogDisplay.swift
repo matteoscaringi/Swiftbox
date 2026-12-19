@@ -7,10 +7,16 @@ enum FLX10JogDisplay {
     private static var noteStatus: UInt8 { 0x90 | display }
     private static var ccStatus: UInt8 { 0xB0 | display }
 
+    /// How far round its current turn (0 ≤ fraction < 1) a record turning at
+    /// 33⅓ rpm is after `seconds`. The jog screens' platter turns at this speed.
+    static func platterFraction(_ seconds: Double) -> Double {
+        let turns = max(0, seconds) * (100.0 / 3.0) / 60
+        return turns - floor(turns)
+    }
+
     /// Degrees (0–359) round a record turning at 33⅓ rpm after `seconds`.
     static func degrees(_ seconds: Double) -> Int {
-        let turns = max(0, seconds) * (100.0 / 3.0) / 60
-        return Int((turns - floor(turns)) * 360) % 360
+        Int(platterFraction(seconds) * 360) % 360
     }
 
     /// The display's key number: 1 C, 2 Am, 3 D♭, 4 B♭m … 23 B, 24 A♭m (each
@@ -58,7 +64,7 @@ enum FLX10JogDisplay {
         controller.send14(channel: display, msb: 0x1C + deckOffset, loaded ? degrees(deck.cuePoint) : 0x3FFF)
 
         // BPM in tenths (0.0–999.9) and tempo in tenths of a percent above −100 %.
-        let bpm = loaded ? Int((deck.currentBPM * 10).rounded()) : 0
+        let bpm = loaded ? Int((deck.displayedBPM * 10).rounded()) : 0
         controller.send14(channel: display, msb: 0x14 + deckOffset, min(9999, max(0, bpm)))
         let percent = max(-100, min(100, deck.tempoPercent))
         controller.send14(channel: display, msb: 0x18 + deckOffset, Int(((percent + 100) * 10).rounded()))

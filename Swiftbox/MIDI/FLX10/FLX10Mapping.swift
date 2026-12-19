@@ -45,6 +45,7 @@ enum FLX10Mapping {
         builder.note(.jumpToStart, deck, channel, 0x48)  // SHIFT + CUE
         builder.note(.sync, deck, channel, 0x58)
         builder.note(.keyLock, deck, channel, 0x1A)
+        builder.note(.quantize, deck, channel, 0x35)
         builder.note(.jogTouch, deck, channel, 0x36)
         builder.cc(.jogScratch, deck, channel, 0x22)
         builder.cc(.jogNudge, deck, channel, 0x21)

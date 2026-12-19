@@ -5,7 +5,8 @@ A native macOS DJ app (SwiftUI, Liquid Glass) that plays straight from the user'
 It should look like an app Apple made, with rekordbox's Performance-mode layout.
 
 - Private GitHub repo: `matteoscaringi/Swiftbox`. Releases are DMGs on GitHub.
-- macOS 26+, Xcode 26+. Bundle ID `app.swiftbox.Swiftbox`.
+- macOS 26+, Xcode 26+, Apple silicon only (`ARCHS = arm64`: the audio and stems
+  use `Float16`, which Intel Macs lack). Bundle ID `app.swiftbox.Swiftbox`.
 - Version: `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` in the project file
   (currently 1.3.1, build 11).
 - `README.md` is the user-facing description of every feature. Keep it in step
@@ -223,6 +224,7 @@ the code, unless a comment explains a measured hardware reason.
      has zero warnings;
   3. the relevant check:
      - DSP: `Tools/fx_selftest.sh` prints ALL PASSED;
+     - code with tests: `xcodebuild test -project Swiftbox.xcodeproj -scheme Swiftbox` passes;
      - everything else: a debug run with the `SWIFTBOX_DEBUG_*` hooks.
 - **First checkout:**
   1. run `Tools/fetch_model.sh` to get `Swiftbox/Resources/HTDemucs.mlpackage`,
@@ -272,9 +274,11 @@ Swiftbox/
                       MIDIAddress, TransportLight (CDJ PLAY/CUE light rules)
     FLX10/            the DDJ-FLX10: FLX10Mapping (every control's MIDI
                       address), FLX10Controller (input → actions, lights),
-                      FLX10JogDisplay, FLX10Meter, FLX10PadColor
+                      FLX10JogDisplay, FLX10DeckIndicators (LOADED, LOOP
+                      ACTIVE), FLX10Meter, FLX10PadColor
     FLX10/Screens/    jog screen waveforms over USB HID: FLX10Screens (device,
-                      writer thread) and +Reports (the protocol's reports)
+                      writer thread) and +Reports (the protocol's reports);
+                      FLX10ScreenTiming (DEBUG: the writer's timing)
   Library/            RekordboxLibrary, LibraryLoader, LibrarySnapshot
     Database/         SQLCipherDecryptor, SQLiteDatabase, SQLiteError
     Analysis/         ANLZParser (beat grids, waveforms), TrackAnalysis, Beat
@@ -299,6 +303,8 @@ Swiftbox/
     Settings/         SettingsView and one file per tab
     Controls/         Knob, VerticalFader, LevelMeter, PadButton, CapsuleToggle,
                       button styles
+SwiftboxTests/        Swift Testing tests, hosted by the app (`xcodebuild test`;
+                      the app skips its start-up under a test run)
 .githooks/pre-commit  runs check_rules.sh before every commit
 Tools/
   check_rules.sh      the rules check: swift-format lint + RuleCheck/ (also an
@@ -346,6 +352,12 @@ Check it before guessing at any MIDI message.
   - FX Part Select: `96 1B–1D`
   - Beat FX type: `94 20–2D`
   - CH SELECT: `94 10–16`
+- **Deck state sent to the FLX10** (rekordbox's "illumination" indicators,
+  notes on ch 16): LOADED `9F00–03`, LOOP ACTIVE `9F04–07`
+  (`FLX10DeckIndicators`), 7F on / 00 off. The values are inferred (the
+  mapping doesn't give them). LOOP IN·1/2X and LOOP OUT·2X send `9n 10/11`
+  with no loop and `9n 12/13` (halve / double) while one plays, most likely
+  picked from LOOP ACTIVE: not yet seen on the hardware.
 - **PLAY/CUE lights:** CDJ behaviour (`TransportLight`).
   - PLAY blinks slowly (½ s) when paused.
   - CUE blinks fast (¼ s) where a press would set a new cue.
@@ -368,9 +380,24 @@ Check it before guessing at any MIDI message.
   - SysEx handshake, then a keepalive every 340 ms.
   - Reverse-engineered by the community (Veezuhz, Loui1979, openDJ's FLX10
     screens mapping).
+  - The screen **scrolls the waveform by the platter angle** in the state
+    report (xx27) bytes 21–22: tenths of a degree, 0–3599, low byte then high
+    byte, turning at 33⅓ rpm. Measured on the hardware: with both bytes 0 the
+    waveform stands still; two counters at slightly different speeds made it
+    skip several times a second; a turn of 3840 skipped once per turn.
   - The screen redraws the waveform whenever the time played goes backwards,
     so while a deck plays that time only ever moves forward.
+  - Reports go out every 5 ms on a steady clock (200 a second, as the
+    community's mappings send them).
   - The time sub-second field is milliseconds 0–999, never more.
+  - BPM (state report bytes 13–14): the whole BPM, then the fraction in
+    sixteenths in the high nibble of byte 14. Measured on the hardware: the
+    screen rounds it to a tenth (5/16 shows .3, 11/16 .7, 8/16 .5).
+  - Beat grid: not sent. With xx2f empty the screen draws green lines of its
+    own; rekordbox's are white with red bar starts. Tried on the hardware:
+    RPi-DJ's xx2f beat layout (type byte + 24-bit sample position at 22 050 Hz,
+    30 a report) changed nothing. Next step: a USB capture of rekordbox on
+    Windows (USBPcap + Wireshark); this Mac can't capture USB with SIP on.
   - No driver is needed on macOS.
 
 ## Debug hooks (DEBUG builds only)
@@ -389,6 +416,9 @@ open -n -a <Debug build>/Swiftbox.app --env SWIFTBOX_DEBUG_DECKS=2 --env SWIFTBO
 | `SWIFTBOX_DEBUG_STYLE` | waveform style (`RGB` or `3-Band`) |
 | `SWIFTBOX_DEBUG_PANEL` | panels to open, comma-separated: `stems` (deck 1), `beatloop`, `beatjump`, `manual` (deck 2) |
 | `SWIFTBOX_DEBUG_FXTEST`, `SWIFTBOX_DEBUG_PARTTEST`, `SWIFTBOX_DEBUG_LIGHTTEST`, `SWIFTBOX_DEBUG_ROUTINGTEST` | automated FX, FX Part Select, light and audio-routing tests (the light and routing tests need the FLX10) |
+| `SWIFTBOX_DEBUG_JOGTIMING` | plays deck 1 through steady play, a tempo change, a beat jump, a loop and a pause, and logs the jog screens' report timing (needs the FLX10) |
+| `SWIFTBOX_DEBUG_BPMTEST` | sends fixed BPM bytes to the jog screens, then deck 1's own BPM at two tempos, to read how the screen decodes them (needs the FLX10) |
+| `SWIFTBOX_DEBUG_TEMPOTEST` | the Beat FX tempo follows CH SELECT (two tracks loaded; unplug the FLX10 to test every channel, as it owns CH SELECT and the tempo sliders) |
 
 ---
 
@@ -406,6 +436,6 @@ open -n -a <Debug build>/Swiftbox.app --env SWIFTBOX_DEBUG_DECKS=2 --env SWIFTBO
 - The UI uses about 50–65 % CPU while playing, mostly redrawing. Waveforms and
   meters should redraw less often (for example with `TimelineView` or a Metal /
   Core Animation layer).
-- There are no XCTest / Swift Testing targets. Checks live in `Tools/FXSelfTest`
-  and the DEBUG hooks. New logic that can be tested offline (MIDI decoding,
-  light rules, meter scale, report building) should get Swift Testing tests.
+- Swift Testing covers only the jog screens' report bytes so far
+  (`SwiftboxTests`, run with `xcodebuild test`). Other logic that can be tested
+  offline (MIDI decoding, light rules, meter scale) should get tests there.

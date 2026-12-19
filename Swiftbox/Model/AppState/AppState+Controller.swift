@@ -18,7 +18,7 @@ extension AppState {
             )
         }
         switch binding.action {
-        case .play, .cue, .playStutter, .jumpToStart, .sync, .keyLock, .tempoSlider, .load:
+        case .play, .cue, .playStutter, .jumpToStart, .sync, .keyLock, .quantize, .tempoSlider, .load:
             performTransport(input, on: deck)
         case .hotCue, .hotCueDelete, .beatLoop, .beatJump, .loopIn, .loopOut, .reloopExit, .autoLoop,
             .loopHalve, .loopDouble:
@@ -69,7 +69,7 @@ extension AppState {
         }
     }
 
-    /// PLAY, CUE and their SHIFT layers, SYNC, key lock, the tempo slider and LOAD.
+    /// PLAY, CUE and their SHIFT layers, SYNC, key lock, QUANTIZE, the tempo slider and LOAD.
     private func performTransport(_ input: ControlInput, on deck: Deck) {
         let pressed = input.pressed
         switch input.action {
@@ -80,6 +80,7 @@ extension AppState {
         case .jumpToStart: if pressed { deck.jumpToStart() }
         case .sync: if pressed { toggleSync(deck) }
         case .keyLock: if pressed { deck.keyLock.toggle() }
+        case .quantize: if pressed { deck.quantize.toggle() }
         case .tempoSlider:
             let direction = settings.invertTempoSlider ? -1.0 : 1.0
             deck.syncEnabled = false
@@ -102,7 +103,7 @@ extension AppState {
         case .loopIn: deck.loopIn()
         case .loopOut: deck.loopOut()
         case .reloopExit: deck.reloopExit()
-        case .autoLoop: deck.autoLoop(beats: 4)
+        case .autoLoop: deck.fourBeatLoopOrExit()
         case .loopHalve: deck.resizeLoop(by: 0.5)
         case .loopDouble: deck.resizeLoop(by: 2)
         default: break
@@ -206,7 +207,7 @@ extension AppState {
         case .beatFXBeatUp: if pressed { stepBeatFXBeats(1) }
         case .beatFXLevel: setBeatFXLevel(input.value)
         case .beatFXTarget:
-            if pressed, let target = BeatFXTarget(rawValue: input.index) { settings.beatFXTarget = target }
+            if pressed, let target = BeatFXTarget(rawValue: input.index) { setBeatFXTarget(target) }
         default: break
         }
     }
@@ -265,6 +266,7 @@ extension AppState {
                 )
             }
             if deck.id < 4 {
+                FLX10DeckIndicators.update(deck: deck, index: deck.id, controller: controller)
                 FLX10JogDisplay.update(
                     deck: deck,
                     index: deck.id,
@@ -297,7 +299,7 @@ extension AppState {
         }
     }
 
-    /// A deck's PLAY, CUE, SYNC, key lock, headphones CUE and RELOOP lights.
+    /// A deck's PLAY, CUE, SYNC, key lock, QUANTIZE, headphones CUE and RELOOP lights.
     /// PLAY and CUE are as on CDJs (see TransportLight); the SHIFT layer
     /// (Stutter, track start) shows the same lights while SHIFT is held.
     private func updateTransportLEDs(_ deck: Deck, now: TimeInterval) {
@@ -322,6 +324,7 @@ extension AppState {
         controller.setLED(ControlBinding(action: .jumpToStart, deck: deck.id, index: 0), value: cue)
         controller.setLED(ControlBinding(action: .sync, deck: deck.id, index: 0), on: deck.syncEnabled)
         controller.setLED(ControlBinding(action: .keyLock, deck: deck.id, index: 0), on: deck.keyLock)
+        controller.setLED(ControlBinding(action: .quantize, deck: deck.id, index: 0), on: deck.quantize)
         controller.setLED(
             ControlBinding(action: .headphoneCue, deck: deck.id, index: 0),
             on: deck.headphoneCue,

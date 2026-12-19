@@ -30,12 +30,21 @@ extension AppState {
 
     // MARK: - Beat FX
 
-    /// Tempo the Beat FX follows: TAP if set, else the master deck, else any
-    /// playing deck, else 120.
+    /// The deck whose tempo and beat the Beat FX follow: the one CH SELECT
+    /// picks, or the master deck on MASTER.
+    var beatFXDeck: Deck? {
+        let target = settings.beatFXTarget
+        guard target != .master else { return masterDeck }
+        return decks.first { $0.id == target.rawValue }
+    }
+
+    /// Tempo the Beat FX follows: TAP if set, else `beatFXDeck`'s tempo as it
+    /// plays (after the tempo slider and SYNC). 120 when that deck has no BPM
+    /// (empty, or no track playing on MASTER): a choice, so the effects keep
+    /// a tempo.
     var beatFXBPM: Double {
         if let tapped = beatFXTapBPM { return tapped }
-        if let bpm = masterDeck?.currentBPM, bpm > 0 { return bpm }
-        if let bpm = decks.first(where: { $0.isPlaying && $0.currentBPM > 0 })?.currentBPM { return bpm }
+        if let bpm = beatFXDeck?.currentBPM, bpm > 0 { return bpm }
         return 120
     }
 
@@ -93,7 +102,7 @@ extension AppState {
         pushBeatFX(resync: true)
     }
 
-    /// AUTO: follow the master deck's tempo again (like SHIFT + BEAT ◀).
+    /// AUTO: follow the CH SELECT channel's tempo again (like SHIFT + BEAT ◀).
     func beatFXAuto() {
         beatFXTapBPM = nil
         beatFXTapTimes.removeAll()
@@ -101,17 +110,19 @@ extension AppState {
     }
 
     /// Selects the channel the Beat FX is on (CH SELECT: a deck or the master).
+    /// The effect then follows that channel's tempo and beat (`applySettings`
+    /// pushes the change, re-aligned to the new channel's beat).
     func setBeatFXTarget(_ target: BeatFXTarget) {
         settings.beatFXTarget = target
     }
 
     /// Sends the Beat FX settings to the engine. `resync` re-aligns the effect's
-    /// LFO / gate to the master deck's beat grid.
+    /// LFO / gate to `beatFXDeck`'s beat grid.
     func pushBeatFX(resync: Bool) {
         var phase = 0.0
         if resync {
             beatFXPhaseGeneration += 1
-            if let master = masterDeck, let position = master.beatPosition(at: master.currentTime) {
+            if let deck = beatFXDeck, let position = deck.beatPosition(at: deck.currentTime) {
                 phase = position
             }
         }

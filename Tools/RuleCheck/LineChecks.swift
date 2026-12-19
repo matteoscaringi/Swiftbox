@@ -66,7 +66,9 @@ struct LineChecks {
 
     /// Only Apple's frameworks.
     private mutating func checkImport(_ trimmed: String, at index: Int) {
-        if let module = match(#"^import\s+([\w.]+)"#, trimmed)?[1], !appleModules.contains(module) {
+        if let module = match(#"^(?:@testable\s+)?import\s+([\w.]+)"#, trimmed)?[1],
+            !appleModules.contains(module)
+        {
             fail(index, "dependencies", "imports \(module), which isn't an Apple framework")
         }
     }

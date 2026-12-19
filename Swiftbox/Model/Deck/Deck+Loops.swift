@@ -20,6 +20,16 @@ extension Deck {
         setLoop(start: start, end: start + beats * beatLength(at: start))
     }
 
+    /// The FLX10's 4 BEAT/EXIT, as AlphaTheta's hardware diagram for rekordbox
+    /// gives it: a 4-beat loop when no loop plays, and leaving the loop when one does.
+    func fourBeatLoopOrExit() {
+        if loopActive {
+            exitLoop()
+        } else {
+            autoLoop(beats: 4)
+        }
+    }
+
     /// LOOP IN: marks where the next loop starts.
     func loopIn() {
         guard isLoaded else { return }

@@ -21,7 +21,8 @@ if [[ ! -x "$checker" || -n "$(find "$root/Tools/RuleCheck" -name '*.swift' -new
 fi
 
 result=0
-xcrun swift-format lint --strict -r "$root/Swiftbox" "$root/Tools/FXSelfTest" "$root/Tools/RuleCheck" || result=1
+xcrun swift-format lint --strict -r "$root/Swiftbox" "$root/SwiftboxTests" "$root/Tools/FXSelfTest" "$root/Tools/RuleCheck" || result=1
 "$checker" "$root/Swiftbox" --app || result=1
+"$checker" "$root/SwiftboxTests" || result=1
 "$checker" "$root/Tools" || result=1
 exit $result

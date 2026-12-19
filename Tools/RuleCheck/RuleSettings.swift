@@ -35,11 +35,12 @@ let bannedAbbreviations: Set<String> = [
 
 // MARK: - Frameworks and exceptions
 
-/// The frameworks a file may import: Apple's only.
+/// The frameworks a file may import: Apple's only, plus the app itself, which
+/// the tests import (`@testable import Swiftbox`).
 let appleModules: Set<String> = [
     "Accelerate", "AppKit", "AudioToolbox", "AVFoundation", "CommonCrypto", "CoreAudio",
     "CoreGraphics", "CoreML", "CoreMIDI", "Foundation", "ImageIO", "IOKit.hid", "Observation",
-    "os", "SQLite3", "SwiftUI", "UniformTypeIdentifiers",
+    "os", "SQLite3", "Swiftbox", "SwiftUI", "Testing", "UniformTypeIdentifiers",
 ]
 
 /// The app's files that may use threads or Grand Central Dispatch, and why.

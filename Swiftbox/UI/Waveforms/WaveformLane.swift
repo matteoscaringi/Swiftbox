@@ -222,7 +222,7 @@ private struct LaneLabel: View {
                     .background(RoundedRectangle(cornerRadius: 3).fill(.black.opacity(0.75)))
                     .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(deck.accent.opacity(0.7)))
                 if deck.isLoaded {
-                    Text(String(format: "%.1f", deck.currentBPM))
+                    Text(deck.bpmText)
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     if deck.isMaster {
                         Text("MASTER").font(.system(size: 8, weight: .bold)).foregroundStyle(.orange)

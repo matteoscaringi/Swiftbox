@@ -58,6 +58,24 @@ final class FLX10Screens: @unchecked Sendable {
     private var sentAt = [Double](repeating: 0, count: 4)
     private var worker: Thread?
     private var failures = 0
+    #if DEBUG
+        /// The writer's timing measurements, when a test turned them on.
+        private var debugTiming: FLX10ScreenTiming?
+
+        /// BPM bytes (13 and 14) sent instead of the deck's, for the BPM test.
+        private var debugBPMBytes: (whole: UInt8, fraction: UInt8)?
+
+        /// Sends `bytes` as every deck's BPM bytes, or the decks' own with `nil`
+        /// (`SWIFTBOX_DEBUG_BPMTEST`).
+        func debugSetBPMBytes(_ bytes: (whole: UInt8, fraction: UInt8)?) {
+            lock.withLock { debugBPMBytes = bytes }
+        }
+
+        /// Starts measuring the writer's timing (`SWIFTBOX_DEBUG_JOGTIMING`).
+        func debugStartTiming() {
+            lock.withLock { debugTiming = FLX10ScreenTiming() }
+        }
+    #endif
 
     /// True while the screens' HID interface is there.
     var isConnected: Bool { lock.withLock { device != nil } }
@@ -161,6 +179,9 @@ final class FLX10Screens: @unchecked Sendable {
         lock.withLock {
             decks[index] = state
             stateTimes[index] = now
+            #if DEBUG
+                debugTiming?.recordStateUpdate(deck: index, now: now)
+            #endif
         }
     }
 
@@ -185,8 +206,15 @@ final class FLX10Screens: @unchecked Sendable {
 
     // MARK: - Sending (worker thread)
 
+    /// The keepalive's interval, in seconds: 340 ms, as DJ apps send it (the
+    /// community's captures).
+    private static let keepaliveInterval = 0.34
+    /// Seconds between passes of the writer, each sending every loaded deck's
+    /// state: 5 ms, 200 a second, as the community's mappings send them.
+    private static let reportInterval = 0.005
+
     /// The writer thread's loop: sends the keepalive, each deck's state and any
-    /// track reports waiting, then sleeps a few milliseconds. Runs until the app quits.
+    /// track reports waiting, every 5 ms on a steady clock. Runs until the app quits.
     private func run() {
         while true {
             let device = lock.withLock { self.device }
@@ -195,53 +223,97 @@ final class FLX10Screens: @unchecked Sendable {
                 continue
             }
             let now = ProcessInfo.processInfo.systemUptime
-            if now - lastKeepalive >= 0.34 {
+            let sendsKeepalive = now - lastKeepalive >= Self.keepaliveInterval
+            if sendsKeepalive {
                 lastKeepalive = now
                 // The keepalive, from the same captures as the handshake.
                 midi.sendSysEx([0xF0, 0x00, 0x40, 0x05, 0x00, 0x00, 0x04, 0x01, 0x00, 0x50, 0x31, 0xF7])
             }
-            var batch: [[UInt8]] = []
-            lock.withLock {
-                for deck in 0..<4 where decks[deck].loaded {
-                    var state = decks[deck]
-                    state.played = smoothPlayed(deck: deck, state, now: now)
-                    batch.append(Self.stateReport(deck: deck, state))
-                    if !pendingLoadReports[deck].isEmpty {
-                        // The track's reports, a few at a time alongside the states.
-                        batch.append(contentsOf: pendingLoadReports[deck].prefix(8))
-                        pendingLoadReports[deck].removeFirst(min(8, pendingLoadReports[deck].count))
-                        // Loading leaves the screen at the track's end: back to the playhead.
-                        if pendingLoadReports[deck].isEmpty {
-                            lastPlayheadTime[deck] = 0
-                            lastPlayheadEntry[deck] = -1
-                        }
-                    } else if !entries[deck].isEmpty, now - lastPlayheadTime[deck] >= 0.125 {
-                        // Entries at the playhead, so the screen keeps the waveform.
-                        let lastStart = max(0, entries[deck].count - Self.entriesPerReport)
-                        let first = max(0, min(lastStart, Int(state.played * state.entriesPerWallSecond)))
-                        if first != lastPlayheadEntry[deck] {
-                            batch.append(Self.entriesReport(deck: deck, entries[deck], at: first))
-                            lastPlayheadEntry[deck] = first
-                            lastPlayheadTime[deck] = now
-                        }
-                    }
+            let batch = lock.withLock {
+                (0..<4).flatMap { deck in
+                    decks[deck].loaded
+                        ? nextReports(deck: deck, now: now, afterKeepalive: sendsKeepalive) : []
                 }
             }
-            for report in batch {
-                let status = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, report, report.count)
-                if status == kIOReturnSuccess {
-                    lock.withLock { failures = 0 }
-                } else {
-                    // Gone (unplugged, asleep): wait for it to come back.
-                    let giveUp = lock.withLock { () -> Bool in
-                        failures += 1
-                        return failures > 50
-                    }
-                    if giveUp { lock.withLock { if self.device === device { self.device = nil } } }
-                    break
-                }
+            send(batch, to: device)
+            #if DEBUG
+                lock.withLock { debugTiming?.logIfDue(now: now) }
+            #endif
+            // Sleep to the next tick of a steady 5 ms clock (200 reports a second, the
+            // rate the community's mappings use), however long this pass took.
+            let nextTick =
+                (now / Self.reportInterval).rounded(.down) * Self.reportInterval + Self.reportInterval
+            Thread.sleep(forTimeInterval: max(0, nextTick - ProcessInfo.processInfo.systemUptime))
+        }
+    }
+
+    /// Deck `deck`'s reports for this pass (call under `lock`): its state, then
+    /// a few of a new track's reports, or now and then the waveform entries at
+    /// the playhead.
+    private func nextReports(deck: Int, now: Double, afterKeepalive: Bool) -> [[UInt8]] {
+        var state = decks[deck]
+        state.played = smoothPlayed(deck: deck, state, now: now)
+        var reports = [Self.stateReport(deck: deck, state)]
+        #if DEBUG
+            if let bytes = debugBPMBytes { (reports[0][13], reports[0][14]) = bytes }
+        #endif
+        #if DEBUG
+            if decks[deck].playing {
+                debugTiming?.recordSend(
+                    deck: deck,
+                    played: state.played,
+                    extrapolated: extrapolatedPlayed(deck: deck, decks[deck], now: now),
+                    now: now,
+                    afterKeepalive: afterKeepalive,
+                )
+            } else {
+                debugTiming?.recordPause(deck: deck)
             }
-            Thread.sleep(forTimeInterval: 0.005)
+        #endif
+        if !pendingLoadReports[deck].isEmpty {
+            // The track's reports, a few at a time alongside the states.
+            reports.append(contentsOf: pendingLoadReports[deck].prefix(8))
+            pendingLoadReports[deck].removeFirst(min(8, pendingLoadReports[deck].count))
+            // Loading leaves the screen at the track's end: back to the playhead.
+            if pendingLoadReports[deck].isEmpty {
+                lastPlayheadTime[deck] = 0
+                lastPlayheadEntry[deck] = -1
+            }
+        } else if !entries[deck].isEmpty, now - lastPlayheadTime[deck] >= 0.125 {
+            // Entries at the playhead, so the screen keeps the waveform.
+            let lastStart = max(0, entries[deck].count - Self.entriesPerReport)
+            let first = max(0, min(lastStart, Int(state.played * state.entriesPerWallSecond)))
+            if first != lastPlayheadEntry[deck] {
+                reports.append(Self.entriesReport(deck: deck, entries[deck], at: first))
+                lastPlayheadEntry[deck] = first
+                lastPlayheadTime[deck] = now
+            }
+        }
+        return reports
+    }
+
+    /// Writes `batch` to the screens in order. After 50 failed writes in a row
+    /// the device is taken as gone (unplugged, asleep) until it comes back.
+    private func send(_ batch: [[UInt8]], to device: IOHIDDevice) {
+        for report in batch {
+            #if DEBUG
+                let writeStart = ProcessInfo.processInfo.systemUptime
+            #endif
+            let status = IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, 0, report, report.count)
+            #if DEBUG
+                let writeTime = ProcessInfo.processInfo.systemUptime - writeStart
+                lock.withLock { debugTiming?.recordWrite(seconds: writeTime) }
+            #endif
+            if status == kIOReturnSuccess {
+                lock.withLock { failures = 0 }
+            } else {
+                let giveUp = lock.withLock { () -> Bool in
+                    failures += 1
+                    return failures > 50
+                }
+                if giveUp { lock.withLock { if self.device === device { self.device = nil } } }
+                return
+            }
         }
     }
 
@@ -251,8 +323,7 @@ final class FLX10Screens: @unchecked Sendable {
     /// falls behind. Seeks, loops and scratching back (more than 150 ms) jump
     /// straight there; when paused it's the deck's exact time.
     private func smoothPlayed(deck: Int, _ state: DeckState, now: Double) -> Double {
-        // Where the deck is now: its last reported time plus the time since.
-        let target = state.playing ? state.played + min(0.1, now - stateTimes[deck]) : state.played
+        let target = extrapolatedPlayed(deck: deck, state, now: now)
         var next: Double
         if !state.playing {
             next = state.played
@@ -269,5 +340,11 @@ final class FLX10Screens: @unchecked Sendable {
         sentPlayed[deck] = next
         sentAt[deck] = now
         return next
+    }
+
+    /// Where deck `deck` is now: its last reported time plus the wall time since,
+    /// at most 0.1 s ahead (the app reports 25 times a second, every 40 ms).
+    private func extrapolatedPlayed(deck: Int, _ state: DeckState, now: Double) -> Double {
+        state.playing ? state.played + min(0.1, now - stateTimes[deck]) : state.played
     }
 }

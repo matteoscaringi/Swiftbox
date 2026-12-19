@@ -35,6 +35,9 @@ import Foundation
             }
             if environment["SWIFTBOX_DEBUG_FXTEST"] != nil { runFXTest() }
             if environment["SWIFTBOX_DEBUG_PARTTEST"] != nil { runPartTest() }
+            if environment["SWIFTBOX_DEBUG_TEMPOTEST"] != nil { runBeatFXTempoTest() }
+            if environment["SWIFTBOX_DEBUG_JOGTIMING"] != nil { runJogTimingTest() }
+            if environment["SWIFTBOX_DEBUG_BPMTEST"] != nil { runBPMTest() }
             if environment["SWIFTBOX_DEBUG_LIGHTTEST"] != nil {
                 runTransportLightTest()
             }

@@ -139,6 +139,11 @@ final class AppState {
     func start() async {
         guard !started else { return }
         started = true
+        #if DEBUG
+            // Hosting the unit tests (SwiftboxTests): no library, audio, MIDI or
+            // jog screens, so a test run never drives the FLX10.
+            if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
+        #endif
 
         for deck in decks {
             deck.tempoRange = settings.defaultTempoRange

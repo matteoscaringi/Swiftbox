@@ -155,4 +155,9 @@ final class Deck: Identifiable {
     var originalBPM: Double { bpm(at: currentTime) }
     /// The BPM playing now, with the tempo fader.
     var currentBPM: Double { originalBPM * tempoRate }
+    /// The BPM every display shows, on the Mac and on the FLX10's jog screens:
+    /// `currentBPM` to a tenth (Swiftbox shows one decimal).
+    var displayedBPM: Double { (currentBPM * 10).rounded() / 10 }
+    /// `displayedBPM` as the Mac's screens write it, such as "128.5".
+    var bpmText: String { String(format: "%.1f", displayedBPM) }
 }

@@ -2,7 +2,7 @@ import Foundation
 
 /// Everything a control on the controller can do.
 enum ControlAction: String, Codable, CaseIterable, Sendable {
-    case play, cue, sync, keyLock
+    case play, cue, sync, keyLock, quantize
     case playStutter, jumpToStart
     case jogTouch, jogScratch, jogNudge, jogSearch
     case tempoSlider
@@ -63,6 +63,7 @@ enum ControlAction: String, Codable, CaseIterable, Sendable {
         case .jumpToStart: return "Track start (Shift + Cue)"
         case .sync: return "Beat Sync"
         case .keyLock: return "Key Lock (Master Tempo)"
+        case .quantize: return "Quantize"
         case .jogTouch: return "Jog Touch"
         case .jogScratch: return "Jog Top (Scratch)"
         case .jogNudge: return "Jog Side (Pitch Bend)"
@@ -75,7 +76,7 @@ enum ControlAction: String, Codable, CaseIterable, Sendable {
         case .loopIn: return "Loop In"
         case .loopOut: return "Loop Out"
         case .reloopExit: return "Reloop / Exit"
-        case .autoLoop: return "4-Beat Loop"
+        case .autoLoop: return "4 Beat Loop / Exit"
         case .loopHalve: return "Loop ½×"
         case .loopDouble: return "Loop 2×"
         case .load: return "Load"

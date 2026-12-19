@@ -9,7 +9,7 @@ struct MasterTempoBadge: View {
             HStack(spacing: 6) {
                 Text("MASTER").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
                 if let master = app.masterDeck, master.isLoaded {
-                    Text(String(format: "%.1f", master.currentBPM))
+                    Text(master.bpmText)
                         .font(.system(.callout, design: .rounded).weight(.semibold).monospacedDigit())
                     Text("\(master.number)")
                         .font(.caption2.bold())

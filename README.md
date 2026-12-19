@@ -64,8 +64,8 @@ Claude Code reads `CLAUDE.md` by itself in every session in this folder, so a Cl
   - PITCH shifts down or up by as much as an octave.
   - NOISE sweeps filtered white noise with the knob: up towards HI, down towards LOW. The track is filtered with it, and PARAM sets the resonance.
   - Reverb and echo tails ring out after the knob returns to the centre.
-- **Beat FX.** The FLX10's 14, in the order of its FX select knob: LOW CUT ECHO, ECHO, MT DELAY, SPIRAL, REVERB, TRANS, ENIGMA JET, FLANGER, PHASER, STRETCH, SLIP ROLL, ROLL, MOBIUS (saw) and MOBIUS (triangle). They sync to the master deck's BPM.
-  - BPM: **AUTO** follows the master deck, and **TAP** sets the tempo by hand (SHIFT + BEAT ◀ / ▶ on the FLX10).
+- **Beat FX.** The FLX10's 14, in the order of its FX select knob: LOW CUT ECHO, ECHO, MT DELAY, SPIRAL, REVERB, TRANS, ENIGMA JET, FLANGER, PHASER, STRETCH, SLIP ROLL, ROLL, MOBIUS (saw) and MOBIUS (triangle). They sync to the tempo and beat of the channel CH SELECT picks (the master deck on MST).
+  - BPM: **AUTO** follows that channel, and **TAP** sets the tempo by hand (SHIFT + BEAT ◀ / ▶ on the FLX10).
   - Beat length from 1/16 to 64 beats (REVERB shows size in %), LEVEL/DEPTH, ON/OFF, and a channel choice of deck 1–4 or MASTER.
   - LFO and gate effects line up with the master deck's beat grid when switched on.
   - Delay, echo and reverb tails continue after OFF.
@@ -99,13 +99,15 @@ Overrides are saved. **Reset** brings back the defaults. Use **Calibrate…** to
 **Controller feedback.**
 - **Pads:** hot cue pads light in their cue's colour (the nearest of the FLX10's pad colours) and empty ones stay dark. Beat loop pads are orange, with the running loop's size in white. Beat jump pads are blue.
 - **Jog displays:** the platter marker, the cue point, BPM, tempo %, time left, key, MASTER, SYNC and MASTER TEMPO. They go blank when Swiftbox quits. Keys show as C, Am, D♭…, because the display's own Camelot labels don't follow the usual wheel.
-- **Jog screen waveforms:** each deck's RGB waveform (rekordbox's own when it has analysed the track) and its artwork, sent over the FLX10's USB screen interface the way DJ apps do, as worked out by the community. While it's connected, BPM, time and key come from there too.
+- **Jog screen waveforms:** each deck's RGB waveform (rekordbox's own when it has analysed the track) and its artwork, sent over the FLX10's USB screen interface the way DJ apps do, as worked out by the community. The waveform scrolls smoothly with the deck, 200 updates a second. While it's connected, BPM, time and key come from there too; the BPM is the same number Swiftbox shows on the Mac (the BPM you hear, after the tempo slider, to one decimal).
 - **PLAY and CUE** light as on CDJs:
   - PLAY is lit while playing and blinks while paused.
   - CUE is lit when paused on the cue point (or while held to preview), blinks fast when pressing it would set a new cue point, and stays lit while the track plays.
   - Both are dark with no track and at the end of a track.
   - SHIFT + PLAY returns to the cue point and plays (Stutter). SHIFT + CUE returns to the start of the track.
-- **Other lights:** sync, key lock, headphone cue, loop, ACTIVE PART, Beat FX ON, the Sound Color FX buttons and FX PART SELECT.
+- **Other lights:** sync, key lock, quantize, headphone cue, loop, ACTIVE PART, Beat FX ON, the Sound Color FX buttons and FX PART SELECT.
+- **QUANTIZE** turns the deck's quantize on and off, as its Q button on screen does.
+- **Deck state:** Swiftbox tells the FLX10 when each deck has a track loaded and when a loop is playing, as rekordbox does.
 
 **FX controls.**
 - The FX select knob, CH SELECT (1–4 and MST; MIC and SP aren't used), BEAT ◀ ▶, SHIFT + BEAT ◀ / ▶ (AUTO / TAP), LEVEL/DEPTH, ON/OFF and the six SOUND COLOR FX buttons all work as on the controller. ON/OFF and the Color FX buttons follow the FLX10's own state: pressing the lit Color FX button turns Color FX off in Swiftbox too. Swiftbox reads their positions when the FLX10 connects.
