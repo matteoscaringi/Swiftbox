@@ -2,11 +2,33 @@
 
 A native macOS DJ app in SwiftUI with Liquid Glass. It uses your **rekordbox library directly**, so there is nothing to sync, and supports the **Pioneer DDJ-FLX10**.
 
-Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or build from source:
+Requires macOS 26 or later. Download the DMG from [Releases](../../releases), or build it from source.
 
-1. Run `Tools/fetch_model.sh` once. It downloads the stem model, which is too big for git (needs the GitHub CLI).
-2. Run `git config core.hooksPath .githooks` once, so every commit is checked against the code rules in `CLAUDE.md` (every Xcode build checks them too).
-3. Open `Swiftbox.xcodeproj` in Xcode 26 or later and press ⌘R.
+## Setting up on a new Mac
+
+You need Xcode 26 or later and the [GitHub CLI](https://cli.github.com), signed in to an account that can see this private repository (`gh auth login`).
+
+1. Clone the repository and go into it:
+
+   ```bash
+   gh repo clone matteoscaringi/Swiftbox && cd Swiftbox
+   ```
+
+2. Download the stem model. It is too big for git, so it lives on a GitHub release:
+
+   ```bash
+   Tools/fetch_model.sh
+   ```
+
+3. Turn on the commit check. Git never turns on a repository's hooks by itself, so every clone needs this once. After it, a commit that breaks the code rules in `CLAUDE.md` is refused:
+
+   ```bash
+   git config core.hooksPath .githooks
+   ```
+
+4. Open `Swiftbox.xcodeproj` in Xcode and press ⌘R. Every build checks the code rules too, and fails on a broken one.
+
+Claude Code reads `CLAUDE.md` by itself in every session in this folder, so a Claude instance on the new Mac follows the same rules. It doesn't know earlier conversations: only what is written in the repository.
 
 ## What's in it
 
